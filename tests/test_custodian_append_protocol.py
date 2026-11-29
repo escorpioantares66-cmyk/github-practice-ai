@@ -71,7 +71,7 @@ def test_first_append_genesis_sequence_and_signed_receipt(custodian):
     assert events[0]["producer_identity"] == "workload:approval-api"
     assert events[0]["producer_key_id"] == "producer-key-1"
     assert events[0]["event_time"] == 1_700_000_123
-    assert protocol.verify_receipt(receipt, keys, expected_store_id=STORE, expected_authority=AUTHORITY)
+    assert protocol.verify_receipt(\n        receipt, keys, expected_store_id=STORE, expected_authority=AUTHORITY\n    )
     claims = receipt["claims"]
     assert claims["seq_start"] == claims["seq_end"] == 1
     assert claims["event_count"] == 1
@@ -158,7 +158,7 @@ def test_authorization_is_required(custodian):
     assert store.read_events(STORE, AUTHORITY) == []
 
 
-@pytest.mark.parametrize("field", ["producer_identity", "producer_key_id", "seq", "previous_hash", "event_time", "hash"])
+@pytest.mark.parametrize(\n    "field",\n    ["producer_identity", "producer_key_id", "seq", "previous_hash", "event_time", "hash"],\n)
 def test_caller_cannot_inject_sink_owned_fields(custodian, field):
     service, store, _ = custodian
     with pytest.raises(protocol.AppendProtocolError):
@@ -235,3 +235,44 @@ def test_receipt_batch_digest_and_transition_binding(custodian):
     assert claims["transition_ids"] == ["t1", "t2"]
     assert len(claims["batch_digest"]) == 64
     assert claims["receipt_id"]
+
+
+def test_idempotency_is_scoped_to_authenticated_producer(custodian):
+    service, store, keys = custodian
+    original = make_submission("same-transition", "same-key")
+    original_receipt = append(service, original)
+
+    def authenticate_second(credential):
+        if credential == "credential-B":
+            return protocol.Principal("workload:other-api", "producer-key-2")
+        return service.authenticate(credential)
+
+    def authorize_both(principal, store_id, authority, submissions):
+        if principal.producer_identity not in {"workload:approval-api", "workload:other-api"}:
+            raise protocol.AuthorizationError("not permitted")
+
+    service.authenticate = authenticate_second
+    service.authorize = authorize_both
+    second = make_submission("same-transition", "same-key")
+    second_receipt = append(service, second, credential="credential-B")
+    assert second_receipt != original_receipt
+    events = store.read_events(STORE, AUTHORITY)
+    assert [event["producer_identity"] for event in events] == [
+        "workload:approval-api", "workload:other-api"
+    ]
+    assert protocol.verify_receipt(second_receipt, keys)
+
+
+def test_invalid_trusted_clock_prevents_commit(custodian):
+    service, store, _ = custodian
+    service.clock = lambda: -1
+    with pytest.raises(protocol.AppendProtocolError, match="trusted clock"):
+        append(service, make_submission("bad-time", "bad-time-key"))
+    assert store.read_events(STORE, AUTHORITY) == []
+
+
+def test_receipt_rejects_malformed_signature_encoding(custodian):
+    service, store, keys = custodian
+    receipt = append(service, make_submission("t1", "k1"))
+    receipt["signature"] = "!"
+    assert not protocol.verify_receipt(receipt, keys)
