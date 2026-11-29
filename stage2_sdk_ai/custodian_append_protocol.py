@@ -349,7 +349,7 @@ class CustodianAppendProtocol:
                 "idempotency_keys": [item[1] for item in prepared_bodies],
                 "transition_ids": [item[0] for item in prepared_bodies],
                 "commit_time": commit_time,
-                "commit_outcome": "durable_atomic_commit",
+                "commit_outcome": "atomic_commit_reference",
                 "receipt_id": receipt_id,
             }
             receipt = self.signer.sign(claims)
@@ -410,7 +410,7 @@ def verify_receipt(
             or not _ID.fullmatch(claims["producer_identity"])
             or not _ID.fullmatch(claims["producer_key_id"])
             or claims["authority"] not in {"main", "sandbox"}
-            or claims["commit_outcome"] != "durable_atomic_commit"
+            or claims["commit_outcome"] != "atomic_commit_reference"
             or isinstance(claims["event_count"], bool)
             or not isinstance(claims["event_count"], int)
             or claims["event_count"] <= 0
@@ -429,7 +429,7 @@ def verify_receipt(
             or claims["event_count"] != len(claims["transition_ids"])
             or claims["seq_end"] - claims["seq_start"] + 1 != claims["event_count"]
             or not all(_ID.fullmatch(value) for value in claims["idempotency_keys"])
-            or not all(_ID.fullmatch(value) for value in claims["transition_ids"])
+            or not all(_ID.fullmatch(value) for value in claims["transition_ids"])\n            or len(set(claims["idempotency_keys"])) != len(claims["idempotency_keys"])\n            or len(set(claims["transition_ids"])) != len(claims["transition_ids"])
             or not all(
                 _HASH.fullmatch(claims[field])
                 for field in ("previous_hash", "head_hash", "batch_digest")
