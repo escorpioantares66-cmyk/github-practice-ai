@@ -1,4 +1,5 @@
 name: ci-hardened-v1.1
+run-name: Candidate qualification — ${{ github.ref_name }}
 on:
   workflow_dispatch:
   push:
