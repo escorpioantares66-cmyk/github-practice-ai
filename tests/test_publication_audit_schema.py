@@ -157,6 +157,7 @@ def test_event_hash_ignores_only_hash_field():
 
 
 def test_event_details_must_be_canonical_json_tree():
-    value = make_event(details={"bad": float("nan")})
+    value = event_without_hash(details={"bad": float("nan")})
+    value["hash"] = "0" * 64
     with pytest.raises(schema.AuditSchemaError):
         schema.validate_event(value, store_id="store-abc", authority="sandbox")
