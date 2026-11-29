@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import base64
 import copy
-import hashlib
 import hmac
 import re
 import threading
@@ -177,14 +176,22 @@ class BarrierProtocol:
             if prior_request is not None and prior_request != req.request_id:
                 raise ReplayError("challenge nonce was already consumed")
             high, head_hash = self.store.capture_barrier(req.store_id, req.authority)
-            if isinstance(high, bool) or not isinstance(high, int) or not 0 <= high <= MAX_SAFE_INTEGER:
+            if (
+                isinstance(high, bool)
+                or not isinstance(high, int)
+                or not 0 <= high <= MAX_SAFE_INTEGER
+            ):
                 raise BarrierError("custodian returned an invalid high-water sequence")
             if not isinstance(head_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", head_hash):
                 raise BarrierError("custodian returned an invalid high-water hash")
             if req.receipt_lower_bound > high:
                 raise BarrierError("barrier high-water is below receipt lower bound")
             issued = self.clock()
-            if isinstance(issued, bool) or not isinstance(issued, int) or not 0 <= issued <= MAX_SAFE_INTEGER:
+            if (
+                isinstance(issued, bool)
+                or not isinstance(issued, int)
+                or not 0 <= issued <= MAX_SAFE_INTEGER
+            ):
                 raise BarrierError("trusted clock returned an invalid timestamp")
             claims = {
                 "schema_version": 1,
@@ -268,7 +275,11 @@ def verify_barrier(
         issued = claims["issued_at"]
         expires = claims["expires_at"]
         for value in (high, floor, issued, expires):
-            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_SAFE_INTEGER:
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or not 0 <= value <= MAX_SAFE_INTEGER
+            ):
                 return False
         if high < floor or not isinstance(claims["high_water_hash"], str):
             return False
