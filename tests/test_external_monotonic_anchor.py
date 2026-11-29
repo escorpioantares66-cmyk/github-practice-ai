@@ -97,6 +97,18 @@ def test_anchor_advance_rejects_timestamp_regression():
         )
 
 
+def test_same_sequence_anchor_cannot_refresh_checkpoint_timestamp():
+    current = anchored(floor(created=100.0))
+    proposed = anchor.build_anchor(
+        floor(sequence=3, created=101.0, head="3" * 64, checkpoint_id="a" * 32),
+        authority=AUTH, store_id=STORE, generation=2,
+    )
+    with pytest.raises(checkpoint.AuditCheckpointRollbackError):
+        anchor.validate_advancement(
+            current, proposed, authority=AUTH, store_id=STORE
+        )
+
+
 def test_anchor_requires_candidate_version_pin_match_when_present():
     f = floor()
     f.update({
