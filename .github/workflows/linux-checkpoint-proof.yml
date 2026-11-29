@@ -2,7 +2,7 @@ name: linux-independent-checkpoint-boundary
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, security/approval-f01-f02-remediation]
   workflow_dispatch:
 
 permissions:

@@ -13,6 +13,7 @@ from .external_monotonic_anchor import (
     MonotonicAnchorUnavailable,
     build_anchor,
     validate_advancement,
+    verify_candidate_bundle,
 )
 
 TABLE_ENV = "AGENT_SANDBOX_AUDIT_ANCHOR_DYNAMODB_TABLE"
@@ -72,10 +73,14 @@ class DynamoDBAnchorStore:
             )
 
     def bootstrap(
-        self, floor: dict[str, Any], *, authority: str, store_id: str
+        self, floor: dict[str, Any], *, authority: str, store_id: str,
+        candidate_checkpoint: Any,
     ) -> dict[str, Any]:
         """One-time initialization. Never overwrite an existing anchor."""
         self._require_candidate_pin(floor)
+        verify_candidate_bundle(
+            floor, candidate_checkpoint, authority=authority, store_id=store_id
+        )
         anchor = build_anchor(
             floor, authority=authority, store_id=store_id, generation=1
         )
@@ -104,6 +109,7 @@ class DynamoDBAnchorStore:
         *,
         authority: str,
         store_id: str,
+        candidate_checkpoint: Any,
     ) -> dict[str, Any]:
         """Atomic payload-and-generation CAS; stale state is rejected."""
         self._require_candidate_pin(new_floor)
@@ -117,7 +123,8 @@ class DynamoDBAnchorStore:
             generation=current["generation"] + 1,
         )
         validated = validate_advancement(
-            current, proposed, authority=authority, store_id=store_id
+            current, proposed, authority=authority, store_id=store_id,
+            candidate_checkpoint=candidate_checkpoint,
         )
         try:
             self.client.put_item(
