@@ -7,6 +7,7 @@ it does not write storage, sign receipts, publish checkpoints, or migrate data.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import re
 import unicodedata
@@ -224,10 +225,6 @@ def validate_event(
         raise AuditSchemaError("details must be an object")
 
     calculated = event_hash(event)
-    if not hashlib.compare_digest(event["hash"], calculated):
-        # compare_digest is exposed by hmac, not hashlib, on supported Python.
-        import hmac
-
-        if not hmac.compare_digest(event["hash"], calculated):
-            raise AuditSchemaError("event content hash does not match")
+    if not hmac.compare_digest(event["hash"], calculated):
+        raise AuditSchemaError("event content hash does not match")
     return dict(event)
