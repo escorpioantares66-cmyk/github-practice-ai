@@ -80,6 +80,14 @@ def test_anchor_rejects_candidate_metadata_inconsistent_with_floor():
         anchor.validate_anchor(inconsistent, authority=AUTH, store_id=STORE)
 
 
+def test_expanded_candidate_anchor_schema_requires_format_v2():
+    a = anchored(floor())
+    assert a["format_version"] == 2
+    old_schema = dict(a, format_version=1)
+    with pytest.raises(checkpoint.AuditCheckpointIntegrityError):
+        anchor.validate_anchor(old_schema, authority=AUTH, store_id=STORE)
+
+
 def test_anchor_rejects_missing_or_malformed_external_state():
     with pytest.raises(checkpoint.AuditCheckpointIntegrityError):
         anchor.validate_floor_against_anchor(floor(), None, authority=AUTH, store_id=STORE)
