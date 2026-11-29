@@ -294,3 +294,15 @@ def test_request_id_reuse_with_changed_nonce_is_rejected(barrier_env):
     issue(service, make_request())
     with pytest.raises(protocol.ReplayError):
         issue(service, make_request(nonce=b"x" * 32, request_id=REQUEST))
+def test_verifier_rejects_action_barrier_lifetime_over_sixty_seconds(barrier_env):
+    service, _, keys, now = barrier_env
+    req = make_request(operation="action_execution")
+    claim = issue(service, req)
+    claims = copy.deepcopy(claim["claims"])
+    claims["expires_at"] = claims["issued_at"] + 61
+    extended = service.signer.sign(claims)
+    assert not protocol.verify_barrier(
+        extended, keys, expected_request=req, now=now[0],
+        clock_uncertainty_seconds=0, max_age_seconds=MAX_BARRIER_AGE,
+    )
+
