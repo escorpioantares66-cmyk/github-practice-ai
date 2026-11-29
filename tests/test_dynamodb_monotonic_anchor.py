@@ -29,7 +29,7 @@ class FakeDynamo:
         if condition == "attribute_not_exists(store_id)" and self.item is not None:
             raise RuntimeError("conditional check failed")
         if condition == "generation = :expected":
-            expected = kwargs["ExpressionAttributeValues"][":expected"]["N"]
+            expected = kwargs["ExpressionAttributeValues"].get(":expected", {}).get("N")
             if self.item is None or self.item["generation"]["N"] != expected:
                 raise RuntimeError("conditional check failed")
         self.item = kwargs["Item"]
