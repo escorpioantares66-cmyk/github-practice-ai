@@ -47,7 +47,7 @@ def validate_anchor(anchor: Any, *, authority: str, store_id: str) -> dict[str, 
         or any(c not in "0123456789abcdef" for c in anchor["floor_checkpoint_id"])
         or isinstance(anchor.get("floor_created_at"), bool)
         or not isinstance(anchor.get("floor_created_at"), (int, float))
-        or anchor["floor_created_at"] <= 0
+        or not math.isfinite(anchor["floor_created_at"])\n        or anchor["floor_created_at"] <= 0
         or not isinstance(anchor.get("candidate_version_id"), str)
         or not anchor["candidate_version_id"]
         or anchor["candidate_version_id"] == "null"
