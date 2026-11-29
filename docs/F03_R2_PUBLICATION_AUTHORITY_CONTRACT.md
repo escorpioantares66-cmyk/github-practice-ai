@@ -229,7 +229,7 @@ Before every advancement, the authority must:
 3. If the sequence is equal, require the same high-water hash and compatible snapshot identity/content; a different hash at the same sequence is a fork and is rejected.
 4. If the sequence is higher, verify that the new snapshot contains the exact previously pinned sequence/hash and therefore extends the previously accepted chain prefix.
 5. Reject a missing, reset, regressed, forked, or non-prefix-consistent pin/snapshot relationship and alert.
-6. Advance the pin only after the publication decision is durably recorded. Pin update and publication evidence must have recoverable atomic/transactional semantics so a crash cannot silently forget an accepted high-water mark.
+6. Once a snapshot has passed signature, chain, receipt-barrier, freshness, and prefix-extension verification, durably record its acceptance and advance the pin with a monotonic compare-and-swap before using that snapshot for any publication decision. This snapshot-acceptance record is independent of whether the subsequent anchor advancement succeeds. A failed or abandoned publication must not erase a snapshot already accepted by the authority. The pin update must be recoverable and must never regress; a crash after pin acceptance but before anchor publication is safe because the next attempt must present an equal or newer prefix-consistent snapshot.
 
 The authority must never lower or recreate this pin through normal operation. Recovery of the pin itself is a break-glass event requiring independent evidence and two-person approval; it cannot be inferred from the currently presented snapshot.
 
@@ -241,7 +241,7 @@ For each publication:
 - The authority obtains/uses a signed append receipt or signed sink high-water barrier representing the minimum accepted sequence that must be visible.
 - The selected snapshot high-water must be at least that sequence.
 - The snapshot must not be older than the configured maximum snapshot age.
-- The authority calculates the unanchored suffix from the monotonic pinned high-water, never from a possibly stale snapshot alone.
+- The authority calculates the unanchored suffix from the current verified snapshot high-water minus the checkpoint sequence, after proving that the snapshot meets the receipt barrier and monotonically extends the persisted pin. The pin is a non-regression lower bound, not a substitute for the current snapshot high-water. A stale snapshot must never be used to reduce the computed suffix.
 - A stale snapshot must not understate the suffix or make an old anchor appear fresh.
 
 The maximum snapshot age and maximum unanchored suffix are mandatory, explicit, numeric deployment-policy values with units, approved by the security risk owner and recorded in the deployment evidence. They must not be left as implicit defaults, silently inferred, or tuned downward during an outage to permit publication. No production qualification or acceptance is allowed while either value is unset. The trusted clock source, allowed clock skew, and behavior on clock uncertainty must also be specified; clock uncertainty fails closed.
@@ -505,7 +505,7 @@ Recovery preserves the old anchor, audit snapshots, receipts, publication eviden
 11. Snapshot age and suffix numeric limits are enforced; missing configuration or clock uncertainty fails closed.
 12. Sink restore/failover cannot reissue an acknowledged sequence with different content; a behind/conflicting restore is quarantined.
 13. Concurrent appends are linearizable against acknowledged receipts/read barriers.
-14. Snapshot pin advances only with durable publication evidence and cannot be reset through ordinary APIs.
+14. Snapshot pin advances only with a durable snapshot-acceptance record, is monotonic across failed publication attempts, and cannot be reset through ordinary APIs.
 15. Checkpoint sequence/hash matches the exact event in the snapshot.
 16. Authority never opens or reads the application's writable audit file.
 17. Lifecycle writer guard fails if a writer bypasses the single sink choke point.
