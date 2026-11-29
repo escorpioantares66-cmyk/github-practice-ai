@@ -1,6 +1,6 @@
 # F-03-R2 Implementation Plan — Repository-Grounded
 
-**Status:** WP1 accepted; WP2 reference implementation and adversarial tests CI-qualified and ready for acceptance. Production backend remains out of scope.  
+**Status:** WP1 accepted. WP2 reference implementation is provisionally complete against its code-head CI; skip audit is open. WP3 contract and adversarial test design are recorded; implementation not started. Production qualification remains out of scope.  
 **Contract:** `docs/F03_R2_PUBLICATION_AUTHORITY_CONTRACT.md`, commit `9e591b3a66a3d090c8bd5866fe94ea497c42b7d1`.  
 **Baseline:** `f1aa8f39792ac98bbaaa9847b40b81113c637d12`.  
 **Working PR:** #58, branch `f03-anchor-advancement-hardening`; keep draft and unmerged.
@@ -22,9 +22,9 @@ Relevant existing components:
 
 | WP | Scope / target files | Test-first acceptance | Exit / dependency |
 |---|---|---|---|
-| **1. Audit event schema and canonicalization** | New `stage2_sdk_ai/publication_audit_schema.py`; new `tests/test_publication_audit_schema.py`. No changes to existing audit formats. | Canonical bytes: UTF-8, compact JSON, RFC 8785 UTF-16 key order, NFC strings, duplicate-key rejection, safe integers, floats rejected, bounded size/depth. Exact v1 event schema; store/authority binding; domain-separated event digest; negative vectors. | Started. CI must run focused tests + Ruff before WP1 acceptance. |
-| **2. Custodian append protocol** | New isolated custodian protocol module/API; integrate only after schema contract review. | Authenticated producer/store authorization; sink-assigned sequence; contiguous hash links; atomic batch; stable idempotency; signed durable receipts; conflicting replay rejection; append concurrency. | Depends on WP1. No external deployment. |
-| **3. Barrier, snapshot and status foundations** | New custodian snapshot/barrier and status-index protocol modules; adapt only the needed verifier interface. | Request nonce binding; barrier linearizability; snapshot reaches barrier; signed manifest; prefix extension; freshness/suffix; status index completeness/consistency; stale/fork rollback fail-closed. | Depends on WP1–2. |
+| **1. Audit event schema and canonicalization** | New `stage2_sdk_ai/publication_audit_schema.py`; new `tests/test_publication_audit_schema.py`. No changes to existing audit formats. | Canonical bytes: UTF-8, compact JSON, RFC 8785 UTF-16 key order, NFC strings, duplicate-key rejection, safe integers, floats rejected, bounded size/depth. Exact v1 event schema; store/authority binding; domain-separated event digest; negative vectors. | Accepted (reference library); existing formats untouched. |
+| **2. Custodian append protocol** | `stage2_sdk_ai/custodian_append_protocol.py`; `tests/test_custodian_append_protocol.py`; contract. | Authentication/authorization callbacks; sink-owned sequence/hash; bounded atomic batch; producer/key-bound idempotency; exact complete-batch replay; signed reference receipt; conflict rejection; append concurrency. | Provisional reference completion at code SHA `cc111af`; CI green; two skips remain unaudited. No external deployment. |
+| **3. Barrier, snapshot and status foundations** | Contract/test design: `docs/WP3_BARRIER_SNAPSHOT_STATUS_INDEX_CONTRACT.md`. Proposed modules: `stage2_sdk_ai/barrier_snapshot_protocol.py`, `stage2_sdk_ai/status_index_protocol.py`; focused tests. | Request/action/store/authority/nonce binding; custodian barrier linearization; snapshot reaches barrier/receipt lower bound; signed manifest; complete chain; monotonic accepted-prefix pin/CAS; freshness and trusted-clock health; deterministic status derivation, source completeness and barrier/index consistency; rollback/fork/stale fail-closed. | Contract and adversarial test design committed. Test-first implementation is next. Reference-only; no production persistence/time/custody claims. |
 | **4. Publication authority and intent fencing** | New authority orchestrator/ports; reuse validation from `external_monotonic_anchor.py` and adapter from `dynamodb_monotonic_anchor.py` only after verifying interface suitability. | Authority-selected sources; deterministic candidate/floor; intent guard and anchor CAS in one transaction; custodian OPEN/APPLIED/ABANDONED state; crash recovery and abandon-vs-delayed-writer races. | Depends on WP1–3. Mock tests first; AWS qualification later. |
 | **5. Decision ingress, roster and revocation** | New decision/governance protocol and status index; retain existing approval APIs until a migration plan is reviewed. | Direct custodian ingress; signed decisions/roster; historical vs current-use validity; revocation through action barrier; expiry at effect; replay and delegation policy. | Depends on WP1–3; action integration depends on WP6. |
 | **6. Target-side quorum and independent action executor** | New adapters and executor boundary; do not place enforcement only in application code. | Per-domain signature quorum; coordinator has no target write credentials; exact digest; action-bound ≤60s barrier; trusted clock; deny-only emergency path; fail-closed. | Depends on WP3–5. |
@@ -48,7 +48,7 @@ This is a new publication-audit schema, not an upgrade to existing local JSONL s
 2. Initial module commit: `bd56038746f65a28918c7b7684512b0adca7a27b`.
 3. Constant-time digest comparison correction: `f36c708d54fcfb25a531ee19b07dcae020b4e5c7`.
 4. Test fixture correction: `1491c538b390267ec0ab0bf0bee87ad22294f66e`.
-5. Test execution has not yet been verified against the latest commit; no local runner was available through the repository connector. Await the matching CI run before calling WP1 green.
+5. WP1 acceptance evidence is recorded in the prior CI qualification; this plan's earlier unverified note is superseded.
 
 ## Safety / boundaries
 
@@ -76,3 +76,25 @@ PR #58 remains draft/unmerged. No existing audit format was migrated or modified
 - Ruff strict, dependency vulnerability audit, focused approval recovery tests, wheel/sdist build, twine checks, `gh-ai --check`, and read-only storage/retention audit all passed.
 - Replay finding fixed: backend now receives prepared idempotency fingerprints before entering its atomic/serialized operation; exact full-batch replay is order-bound, and producer credential/key identity is included in the fingerprint.
 - WP2 exit: reference protocol tests are green; production durability, network authentication, independent key custody, external service deployment, and multi-process transaction qualification remain explicitly unqualified.
+
+
+## WP3 design checkpoint
+
+- Contract and adversarial test design: `docs/WP3_BARRIER_SNAPSHOT_STATUS_INDEX_CONTRACT.md`.
+- Core separation: signed barriers/snapshots/indexes prove request binding, completeness, continuity and freshness separately; signatures alone are not freshness/completeness.
+- Proposed test-first sequence: barrier issuer/verifier and high-water race tests; immutable manifest/snapshot chain and accepted-prefix pin tests; deterministic status reducer/index signing and action-barrier consistency tests.
+- No WP3 code has been written yet. The next implementation step is focused tests first, followed by isolated reference modules and exact-head CI.
+- WP3 reference models cannot claim production linearizability, durable pin storage, independent custodian administration, trusted time or executor enforcement.
+
+## WP2 skipped-test audit — open release gate
+
+CI run `46240716799` at implementation code SHA `cc111af10aae9f3a72ab7a537fc249624068edc5` reported **597 passed, 2 skipped**. The exact test node IDs and skip reasons are not yet verified; do not infer them.
+
+Actions tracked:
+1. Retrieve exact node IDs and reasons (use CI output with skip reasons enabled, such as pytest `-rs`, or source/runner inspection).
+2. Identify each skip's trigger and classify security relevance / optionality.
+3. For required or security-relevant coverage, make CI execute it or approve a replacement and verify the exact-head run.
+4. For legitimate conditional skips, document condition and safety rationale, with reason visible in CI.
+5. Attach exact run and SHA evidence for final disposition.
+
+**Release gate:** F-03 cannot receive final security acceptance while either skip is unexplained or required security coverage is not executed. Owner: implementation maintainer; independent reviewer verifies closure. WP3 may proceed, but must not silently close or drop this item.
