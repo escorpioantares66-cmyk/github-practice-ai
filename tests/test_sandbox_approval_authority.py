@@ -129,6 +129,19 @@ def authority(monkeypatch, tmp_path):
             return {"Body": io.BytesIO(payload), "VersionId": actual_version}
 
     fake_s3 = FakeS3()
+    from stage2_sdk_ai.external_monotonic_anchor import build_anchor
+    anchor_value = build_anchor(
+        floor, authority=audit_checkpoint_integrity.SANDBOX_AUTHORITY,
+        store_id="sandbox-contract-test-store", generation=1,
+    )
+    class FakeAnchorStore:
+        def read(self, *, store_id):
+            assert store_id == "sandbox-contract-test-store"
+            return anchor_value
+    monkeypatch.setattr(
+        "stage2_sdk_ai.dynamodb_monotonic_anchor.get_configured_anchor_store",
+        lambda: FakeAnchorStore(),
+    )
     monkeypatch.setitem(
         sys.modules, "boto3", types.SimpleNamespace(client=lambda *_args, **_kwargs: fake_s3)
     )
