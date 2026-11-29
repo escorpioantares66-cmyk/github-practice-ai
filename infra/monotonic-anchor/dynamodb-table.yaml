@@ -1,0 +1,29 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Independently governed monotonic audit checkpoint anchor (deploy in a separate AWS account).
+Parameters:
+  AnchorTableName:
+    Type: String
+    Default: sandbox-audit-monotonic-anchor
+    AllowedPattern: "[A-Za-z0-9_.-]{3,255}"
+Resources:
+  AnchorTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Ref AnchorTableName
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: store_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: store_id
+          KeyType: HASH
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      DeletionProtectionEnabled: true
+Outputs:
+  AnchorTableName:
+    Value: !Ref AnchorTable
+  AnchorTableArn:
+    Value: !GetAtt AnchorTable.Arn
