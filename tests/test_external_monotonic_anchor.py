@@ -219,7 +219,10 @@ def test_advancement_calls_history_verifier_for_old_and_new_candidate(monkeypatc
         authority=AUTH, store_id=STORE, generation=2,
     )
     calls = []
-    monkeypatch.setattr(checkpoint, "verify_checkpoint", lambda cp, **kw: calls.append(cp) or {"valid": True})
+    monkeypatch.setattr(
+        checkpoint, "verify_checkpoint",
+        lambda cp, **kw: calls.append(cp) or {"valid": True},
+    )
     anchor.validate_advancement(
         current, proposed, authority=AUTH, store_id=STORE,
         candidate_checkpoint=candidate_envelope(proposed),
