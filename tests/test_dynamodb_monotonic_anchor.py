@@ -57,6 +57,7 @@ def make_floor(sequence=0, created=100.0, checkpoint_id="a" * 32):
         "candidate_sequence": sequence,
         "candidate_head_hash": head,
         "candidate_created_at": created,
+        "candidate_legacy_entries": 0,
     }
 
 
@@ -67,7 +68,7 @@ def candidate_envelope(f):
         "store_id": STORE,
         "sequence": f["candidate_sequence"],
         "head_hash": f["candidate_head_hash"],
-        "legacy_entries": 0,
+        "legacy_entries": f["candidate_legacy_entries"],
         "created_at": f["candidate_created_at"],
         "checkpoint_id": f["candidate_checkpoint_id"],
     }
