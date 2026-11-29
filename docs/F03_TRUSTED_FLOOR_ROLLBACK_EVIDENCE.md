@@ -71,7 +71,7 @@ new changes.
 Baseline retained unchanged: `f1aa8f39792ac98bbaaa9847b40b81113c637d12`.
 
 Implemented on branch `f03-anchor-advancement-hardening`, draft/working PR #58:
-- Anchor schema now binds candidate sequence, head hash, checkpoint ID, timestamp, and exact candidate VersionId in addition to floor fields.
+- Anchor schema format **v2** now binds candidate sequence, head hash, checkpoint ID, timestamp, and exact candidate VersionId in addition to floor fields. Existing v1 anchors are intentionally rejected; migration/re-bootstrap requires an operator-reviewed, paused route procedure.
 - Advancement rejects candidate sequence rollback and same-sequence identity/time/version forks.
 - Anchor/floor candidate metadata is checked for consistency (candidate cannot precede floor; same-sequence heads must match; candidate timestamp cannot precede floor).
 - Bootstrap and advancement require a complete candidate pin and an exact candidate checkpoint envelope matching the pin.
