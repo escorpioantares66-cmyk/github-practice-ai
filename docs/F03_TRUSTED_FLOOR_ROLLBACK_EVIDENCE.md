@@ -140,3 +140,29 @@ The test additions were committed before the documentation remediation.
 A fresh GitHub Actions run for the resulting head is required. No test result
 is claimed here until CI reports against the exact final commit SHA. AWS
 DynamoDB/account-separation qualification remains pending.
+
+
+## Test-hardening follow-up — migration and CAS races
+
+Test commit: `0f179415dee3d22020edd2086b5f9610b3bb1d83`.
+
+F-03-R1 migration coverage now exercises the legacy v2 item through the
+DynamoDB store API: bootstrap against the occupied legacy namespace is
+rejected, advancement of the v2 payload is rejected by v3 schema validation,
+and the original item and generation are asserted unchanged. A separate v3
+namespace is then bootstrapped at generation 1. This remains a synthetic
+client test; it is not an AWS migration qualification.
+
+F-03-R2 test coverage now includes simultaneous bootstrap attempts and
+simultaneous advances from the same generation. The thread-safe fake applies
+the conditional check and write under one lock to model DynamoDB's atomic
+conditional-write behavior. Exactly one competing writer is expected to win.
+Existing stale-writer and direct unconditional-PutItem boundary tests remain.
+
+These tests improve the SDK-level concurrency model but do not establish
+live-service semantics, cross-account isolation, IAM enforcement, or
+resistance to a compromised publisher principal. Those remain operational
+and architectural release gates.
+
+CI for this test-hardening commit must be evaluated against the exact SHA
+above; results from earlier heads are not evidence for these changes.
