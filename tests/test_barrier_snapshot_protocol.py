@@ -199,7 +199,7 @@ def test_signature_unknown_key_domain_and_claim_tampering_fail(barrier_env):
         clock_uncertainty_seconds=0,
     )
     wrong_domain = protocol.sign_claims(
-        claim["claims"], keys["barrier-key-1"], domain=b"wrong-domain"
+        claim["claims"], service.signer._private_key, domain=b"wrong-domain"
     )
     assert not protocol.verify_barrier(
         wrong_domain, keys, expected_request=make_request(), now=now[0],
