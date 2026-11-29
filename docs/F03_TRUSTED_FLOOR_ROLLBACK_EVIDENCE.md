@@ -20,3 +20,23 @@ The existing suite previously passed at PR #54 head `d95a7e118dcc805260371ac8dd2
 
 ## Real S3 qualification
 BLOCKED. AWS identity connection works, but S3 returned `NotSignedUp` for this account. Do not activate S3 or provision resources without explicit approval. Qualification remains pending actual service activation and independent anchor design/provisioning.
+
+
+## Independent monotonic anchor implementation (code-level)
+
+Added `stage2_sdk_ai/external_monotonic_anchor.py` with:
+- strict anchor schema, authority/store identity, positive generation, floor sequence/head/checkpoint ID/time, and optional candidate S3 VersionId;
+- exact floor-to-anchor binding (sequence, head hash, checkpoint identity, timestamp, and candidate version pin);
+- proposed advancement checks: generation must increment exactly one, sequence cannot regress, same-sequence fork is rejected, and timestamp cannot regress;
+- `verify_checkpoint_with_anchor` strict entry point that checks the independently supplied anchor before invoking the existing policy verifier.
+
+Adversarial tests added in `tests/test_external_monotonic_anchor.py` cover altered/rolled-back floor fields, missing/malformed anchor, skipped/replayed generation, sequence rollback, same-sequence fork, timestamp regression, and candidate VersionId mismatch.
+
+## Important implementation boundary
+This is a verifier contract and advancement validator, **not a deployed anchor service**. Atomic compare-and-swap persistence, append-only retention, authenticated transport, authorization separation, durability, recovery, and anti-administrator rollback must be provided by an independently administered backend. The module does not itself store state or prove that a supplied anchor is authentic/latest. Production callers must retrieve it from that backend and use the strict wrapper; no integration has yet been qualified. A storage backend that permits rollback by the same administrator is not independent enough.
+
+## Current verification
+- New test file authored, but **not executed** in this environment. No claim that it passes.
+- Full test suite / adversarial suite: NOT RUN.
+- GitHub Actions on this new commit: not yet confirmed.
+- Real S3 qualification: BLOCKED by AWS signup Step 3 error 880104; no AWS resource changes made.
