@@ -89,44 +89,85 @@ def _utf16_sort_key(value: str) -> bytes:
 
 
 def canonicalize(value: Any) -> bytes:
-    """Serialize the restricted JCS-compatible tree deterministically as UTF-8.
+    """Serialize deterministically, aborting as soon as the byte budget is exceeded.
 
-    The schema intentionally rejects floats, unsafe integers and non-NFC text,
-    making numeric/string representations unambiguous across implementations.
-    Object keys are ordered by UTF-16 code units as required by RFC 8785.
+    A bounded byte writer avoids materializing the full JSON document (or a
+    giant escaped string) before enforcing MAX_JSON_BYTES.
     """
     _validate_tree(value)
+    chunks: list[bytes] = []
+    total = 0
 
-    def emit(item: Any) -> str:
+    def write(fragment: bytes) -> None:
+        nonlocal total
+        if len(fragment) > MAX_JSON_BYTES - total:
+            raise AuditSchemaError("canonical JSON exceeds the maximum size")
+        if fragment:
+            chunks.append(fragment)
+            total += len(fragment)
+
+    def emit_string(value: str) -> None:
+        # A single input string longer than the output budget cannot fit even
+        # before JSON escaping; reject without allocating a second large copy.
+        if len(value) > MAX_JSON_BYTES - total:
+            raise AuditSchemaError("canonical JSON exceeds the maximum size")
+        write(b'"')
+        escapes = {
+            '"': b'\\\\"',
+            "\\\\": b'\\\\\\\\',
+            "\\b": b'\\\\b',
+            "\\f": b'\\\\f',
+            "\\n": b'\\\\n',
+            "\\r": b'\\\\r',
+            "\\t": b'\\\\t',
+        }
+        for char in value:
+            escaped = escapes.get(char)
+            if escaped is not None:
+                write(escaped)
+            elif ord(char) < 0x20:
+                write(f"\\\\u{ord(char):04x}".encode("ascii"))
+            else:
+                write(char.encode("utf-8", errors="strict"))
+        write(b'"')
+
+    def emit(item: Any) -> None:
         if item is None:
-            return "null"
-        if item is True:
-            return "true"
-        if item is False:
-            return "false"
-        if isinstance(item, int):
-            return str(item)
-        if isinstance(item, str):
-            return json.dumps(item, ensure_ascii=False, separators=(",", ":"))
-        if isinstance(item, list):
-            return "[" + ",".join(emit(part) for part in item) + "]"
-        if isinstance(item, dict):
-            keys = sorted(item, key=_utf16_sort_key)
-            return "{" + ",".join(
-                json.dumps(key, ensure_ascii=False) + ":" + emit(item[key])
-                for key in keys
-            ) + "}"
-        raise AuditSchemaError("unsupported value during canonical serialization")
+            write(b"null")
+        elif item is True:
+            write(b"true")
+        elif item is False:
+            write(b"false")
+        elif isinstance(item, int):
+            write(str(item).encode("ascii"))
+        elif isinstance(item, str):
+            emit_string(item)
+        elif isinstance(item, list):
+            write(b"[")
+            for index, part in enumerate(item):
+                if index:
+                    write(b",")
+                emit(part)
+            write(b"]")
+        elif isinstance(item, dict):
+            write(b"{")
+            for index, key in enumerate(sorted(item, key=_utf16_sort_key)):
+                if index:
+                    write(b",")
+                emit_string(key)
+                write(b":")
+                emit(item[key])
+            write(b"}")
+        else:
+            raise AuditSchemaError("unsupported value during canonical serialization")
 
     try:
-        encoded = emit(value).encode("utf-8", errors="strict")
+        emit(value)
     except (UnicodeError, TypeError, ValueError) as exc:
         if isinstance(exc, AuditSchemaError):
             raise
         raise AuditSchemaError("value cannot be canonically encoded") from exc
-    if len(encoded) > MAX_JSON_BYTES:
-        raise AuditSchemaError("canonical JSON exceeds the maximum size")
-    return encoded
+    return b"".join(chunks)
 
 
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
