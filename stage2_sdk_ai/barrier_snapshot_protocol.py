@@ -328,7 +328,11 @@ def verify_barrier(
             else max_age_seconds
         )
         lifetime = expires - issued
-        if lifetime <= 0 or lifetime > verifier_age_limit or lifetime > MAX_BARRIER_LIFETIME_SECONDS:
+        if (
+            lifetime <= 0
+            or lifetime > verifier_age_limit
+            or lifetime > MAX_BARRIER_LIFETIME_SECONDS
+        ):
             return False
         if now + clock_skew_seconds - clock_uncertainty_seconds < issued:
             return False
