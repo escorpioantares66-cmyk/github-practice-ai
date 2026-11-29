@@ -2,7 +2,8 @@ import json
 
 import pytest
 
-from stage2_sdk_ai import audit_checkpoint_integrity as checkpoint\nfrom stage2_sdk_ai.dynamodb_monotonic_anchor import DynamoDBAnchorStore
+from stage2_sdk_ai import audit_checkpoint_integrity as checkpoint
+from stage2_sdk_ai.dynamodb_monotonic_anchor import DynamoDBAnchorStore
 from stage2_sdk_ai.external_monotonic_anchor import (
     MonotonicAnchorUnavailable,
     build_anchor,
@@ -42,21 +43,21 @@ class FakeDynamo:
 
 
 def make_floor(sequence=0, created=100.0, checkpoint_id="a" * 32):
+    head = "0" * 64 if sequence == 0 else "1" * 64
     return {
         "authority": AUTH,
         "store_id": STORE,
         "sequence": sequence,
-        "head_hash": "0" * 64 if sequence == 0 else "1" * 64,
+        "head_hash": head,
         "legacy_entries": 0,
         "created_at": created,
         "checkpoint_id": checkpoint_id,
-        "candidate_version_id": "candidate-version-test",
+        "candidate_version_id": f"candidate-version-{sequence}",
         "candidate_checkpoint_id": checkpoint_id,
         "candidate_sequence": sequence,
-        "candidate_head_hash": "0" * 64 if sequence == 0 else "1" * 64,
+        "candidate_head_hash": head,
         "candidate_created_at": created,
     }
-
 
 
 def candidate_envelope(f):
@@ -89,42 +90,95 @@ def test_dynamodb_anchor_read_is_strong_and_validates_generation():
     assert client.calls[0][1]["ConsistentRead"] is True
 
 
-def test_bootstrap_is_once_only_and_does_not_overwrite(monkeypatch):\n    mock_history(monkeypatch)
+def test_bootstrap_is_once_only_and_does_not_overwrite(monkeypatch):
+    mock_history(monkeypatch)
     client = FakeDynamo()
     store = DynamoDBAnchorStore(client, table_name="external-anchor-table")
-    initial = store.bootstrap(make_floor(), authority=AUTH, store_id=STORE, candidate_checkpoint=candidate_envelope(make_floor()))
+    initial_floor = make_floor()
+    initial = store.bootstrap(
+        initial_floor, authority=AUTH, store_id=STORE,
+        candidate_checkpoint=candidate_envelope(initial_floor),
+    )
     assert initial["generation"] == 1
+    later_floor = make_floor(sequence=2, created=102.0, checkpoint_id="c" * 32)
     with pytest.raises(MonotonicAnchorUnavailable):
-        store.bootstrap(make_floor(sequence=2), authority=AUTH, store_id=STORE, candidate_checkpoint=candidate_envelope(make_floor(sequence=2)))
+        store.bootstrap(
+            later_floor, authority=AUTH, store_id=STORE,
+            candidate_checkpoint=candidate_envelope(later_floor),
+        )
     assert client.item["generation"]["N"] == "1"
 
 
-def test_advance_uses_generation_cas_and_rejects_stale_writer(monkeypatch):\n    mock_history(monkeypatch)
+def test_advance_uses_generation_cas_and_rejects_stale_writer(monkeypatch):
+    mock_history(monkeypatch)
     client = FakeDynamo()
     store = DynamoDBAnchorStore(client, table_name="external-anchor-table")
-    current = store.bootstrap(make_floor(), authority=AUTH, store_id=STORE, candidate_checkpoint=candidate_envelope(make_floor()))
+    initial_floor = make_floor()
+    current = store.bootstrap(
+        initial_floor, authority=AUTH, store_id=STORE,
+        candidate_checkpoint=candidate_envelope(initial_floor),
+    )
     next_floor = make_floor(sequence=1, created=101.0, checkpoint_id="b" * 32)
-    next_anchor = store.advance(current, next_floor, authority=AUTH, store_id=STORE, candidate_checkpoint=candidate_envelope(next_floor))
+    next_anchor = store.advance(
+        current, next_floor, authority=AUTH, store_id=STORE,
+        candidate_checkpoint=candidate_envelope(next_floor),
+    )
     assert next_anchor["generation"] == 2
+    later_floor = make_floor(sequence=2, created=102.0, checkpoint_id="c" * 32)
     with pytest.raises(MonotonicAnchorUnavailable):
-        store.advance(current, make_floor(sequence=2, created=102.0, checkpoint_id="c" * 32),
-                      authority=AUTH, store_id=STORE)
+        store.advance(
+            current, later_floor, authority=AUTH, store_id=STORE,
+            candidate_checkpoint=candidate_envelope(later_floor),
+        )
     assert client.item["generation"]["N"] == "2"
 
 
-def test_advance_rejects_same_generation_but_tampered_anchor_payload(monkeypatch):\n    mock_history(monkeypatch)
+def test_advance_rejects_same_generation_but_tampered_anchor_payload(monkeypatch):
+    mock_history(monkeypatch)
     client = FakeDynamo()
     store = DynamoDBAnchorStore(client, table_name="external-anchor-table")
-    current = store.bootstrap(make_floor(), authority=AUTH, store_id=STORE, candidate_checkpoint=candidate_envelope(make_floor()))
+    initial_floor = make_floor()
+    current = store.bootstrap(
+        initial_floor, authority=AUTH, store_id=STORE,
+        candidate_checkpoint=candidate_envelope(initial_floor),
+    )
     tampered = dict(current, floor_head_hash="f" * 64)
     client.item["anchor_json"]["S"] = json.dumps(tampered)
+    new_floor = make_floor(sequence=1, created=101.0, checkpoint_id="b" * 32)
     with pytest.raises(MonotonicAnchorUnavailable):
         store.advance(
-            current,
-            make_floor(sequence=1, created=101.0, checkpoint_id="b" * 32),
-            authority=AUTH,
-            store_id=STORE,
+            current, new_floor, authority=AUTH, store_id=STORE,
+            candidate_checkpoint=candidate_envelope(new_floor),
         )
+
+
+def test_bootstrap_rejects_incomplete_candidate_pin_before_write():
+    class Client:
+        def put_item(self, **kwargs):
+            pytest.fail("bootstrap must reject incomplete candidate pin before persistence")
+
+    store = DynamoDBAnchorStore(Client(), table_name="anchor")
+    floor_without_pin = {
+        "authority": AUTH, "store_id": STORE, "sequence": 0, "head_hash": "0" * 64,
+        "legacy_entries": 0, "created_at": 100.0, "checkpoint_id": "a" * 32,
+    }
+    with pytest.raises(MonotonicAnchorUnavailable):
+        store.bootstrap(
+            floor_without_pin, authority=AUTH, store_id=STORE, candidate_checkpoint=None,
+        )
+
+
+def test_bootstrap_rejects_candidate_envelope_mismatch_before_write(monkeypatch):
+    mock_history(monkeypatch)
+    class Client:
+        def put_item(self, **kwargs):
+            pytest.fail("mismatched candidate must not be persisted")
+
+    store = DynamoDBAnchorStore(Client(), table_name="anchor")
+    f = make_floor()
+    mismatched = dict(candidate_envelope(f), head_hash="f" * 64)
+    with pytest.raises(checkpoint.AuditCheckpointIntegrityError):
+        store.bootstrap(f, authority=AUTH, store_id=STORE, candidate_checkpoint=mismatched)
 
 
 def test_anchor_read_fails_closed_when_item_missing():
