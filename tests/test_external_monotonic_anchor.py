@@ -155,7 +155,7 @@ def test_advancement_rejects_candidate_sequence_regression():
     current = anchored(floor(candidate_sequence=5, candidate_created=101.0,
                              candidate_checkpoint_id="c" * 32))
     proposed = anchor.build_anchor(
-        floor(sequence=3, created=102.0, candidate_sequence=4, candidate_created=102.0,
+        floor(sequence=3, created=100.0, candidate_sequence=4, candidate_created=102.0,
               candidate_checkpoint_id="d" * 32, version="version-2"),
         authority=AUTH, store_id=STORE, generation=2,
     )
@@ -170,7 +170,7 @@ def test_advancement_rejects_candidate_fork_at_same_sequence():
     current = anchored(floor(candidate_sequence=5, candidate_created=101.0,
                              candidate_checkpoint_id="c" * 32))
     proposed = anchor.build_anchor(
-        floor(sequence=3, created=102.0, candidate_sequence=5, candidate_created=102.0,
+        floor(sequence=3, created=100.0, candidate_sequence=5, candidate_created=102.0,
               candidate_head="f" * 64, candidate_checkpoint_id="d" * 32,
               version="version-2"),
         authority=AUTH, store_id=STORE, generation=2,
