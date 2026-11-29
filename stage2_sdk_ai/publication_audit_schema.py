@@ -113,13 +113,13 @@ def canonicalize(value: Any) -> bytes:
             raise AuditSchemaError("canonical JSON exceeds the maximum size")
         write(b'"')
         escapes = {
-            '"': b'\\\\"',
-            "\\\\": b'\\\\\\\\',
-            "\\b": b'\\\\b',
-            "\\f": b'\\\\f',
-            "\\n": b'\\\\n',
-            "\\r": b'\\\\r',
-            "\\t": b'\\\\t',
+            '"': b'\\"',
+            "\\": b'\\\\',
+            "\b": b'\\b',
+            "\f": b'\\f',
+            "\n": b'\\n',
+            "\r": b'\\r',
+            "\t": b'\\t',
         }
         for char in value:
             escaped = escapes.get(char)
