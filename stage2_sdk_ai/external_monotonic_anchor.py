@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .audit_checkpoint_integrity import (
+from . import audit_checkpoint_integrity as checkpoint_integrity\nfrom .audit_checkpoint_integrity import (
     AuditCheckpointIntegrityError,
     AuditCheckpointRollbackError,
     validate_trusted_checkpoint_floor,
