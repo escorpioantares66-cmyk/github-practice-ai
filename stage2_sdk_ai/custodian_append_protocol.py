@@ -429,7 +429,9 @@ def verify_receipt(
             or claims["event_count"] != len(claims["transition_ids"])
             or claims["seq_end"] - claims["seq_start"] + 1 != claims["event_count"]
             or not all(_ID.fullmatch(value) for value in claims["idempotency_keys"])
-            or not all(_ID.fullmatch(value) for value in claims["transition_ids"])\n            or len(set(claims["idempotency_keys"])) != len(claims["idempotency_keys"])\n            or len(set(claims["transition_ids"])) != len(claims["transition_ids"])
+            or not all(_ID.fullmatch(value) for value in claims["transition_ids"])
+            or len(set(claims["idempotency_keys"])) != len(claims["idempotency_keys"])
+            or len(set(claims["transition_ids"])) != len(claims["transition_ids"])
             or not all(
                 _HASH.fullmatch(claims[field])
                 for field in ("previous_hash", "head_hash", "batch_digest")
