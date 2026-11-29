@@ -365,8 +365,8 @@ def verify_receipt(
     receipt: Any,
     trusted_public_keys: dict[str, Any],
     *,
-    expected_store_id: Optional[str] = None,
-    expected_authority: Optional[str] = None,
+    expected_store_id: Optional[str] = None,  # noqa: UP045
+    expected_authority: Optional[str] = None,  # noqa: UP045
 ) -> bool:
     """Verify receipt envelope, exact claims, trusted signer and signature."""
     from cryptography.exceptions import InvalidSignature
