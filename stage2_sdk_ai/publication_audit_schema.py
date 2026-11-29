@@ -83,6 +83,46 @@ def _validate_tree(value: Any, depth: int = 0) -> None:
     raise AuditSchemaError(f"unsupported JSON value type: {type(value).__name__}")
 
 
+def _preflight_size(value: Any) -> None:
+    """Cheap lower-bound size check before normalization or string encoding."""
+    budget = 0
+
+    def account(amount: int) -> None:
+        nonlocal budget
+        budget += amount
+        if budget > MAX_JSON_BYTES:
+            raise AuditSchemaError("canonical JSON exceeds the maximum size")
+
+    def visit(item: Any, depth: int = 0) -> None:
+        if depth > MAX_DEPTH:
+            raise AuditSchemaError("JSON nesting exceeds the maximum depth")
+        if item is None:
+            account(4)
+        elif isinstance(item, bool):
+            account(4 if item else 5)
+        elif isinstance(item, int):
+            account(len(str(item)))
+        elif isinstance(item, float):
+            raise AuditSchemaError("floating-point values are not permitted in this schema")
+        elif isinstance(item, str):
+            account(len(item) + 2)
+        elif isinstance(item, list):
+            account(2 + max(0, len(item) - 1))
+            for part in item:
+                visit(part, depth + 1)
+        elif isinstance(item, dict):
+            account(2 + max(0, len(item) - 1) + len(item))
+            for key, part in item.items():
+                if not isinstance(key, str):
+                    raise AuditSchemaError("JSON object keys must be strings")
+                account(len(key) + 2)
+                visit(part, depth + 1)
+        else:
+            raise AuditSchemaError(f"unsupported JSON value type: {type(item).__name__}")
+
+    visit(value)
+
+
 def _utf16_sort_key(value: str) -> bytes:
     _check_string(value, field="object key")
     return value.encode("utf-16-be")
@@ -94,6 +134,7 @@ def canonicalize(value: Any) -> bytes:
     A bounded byte writer avoids materializing the full JSON document (or a
     giant escaped string) before enforcing MAX_JSON_BYTES.
     """
+    _preflight_size(value)
     _validate_tree(value)
     chunks: list[bytes] = []
     total = 0
