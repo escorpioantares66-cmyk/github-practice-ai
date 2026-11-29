@@ -5,6 +5,7 @@ is read-only; the operator publisher uses conditional writes for advancement.
 """
 from __future__ import annotations
 
+import json
 import os
 from typing import Any
 
@@ -12,7 +13,6 @@ from .external_monotonic_anchor import (
     MonotonicAnchorUnavailable,
     build_anchor,
     validate_advancement,
-    validate_anchor,
 )
 
 TABLE_ENV = "AGENT_SANDBOX_AUDIT_ANCHOR_DYNAMODB_TABLE"
@@ -33,7 +33,11 @@ class DynamoDBAnchorStore:
                 raise MonotonicAnchorUnavailable(
                     "DynamoDB anchor support requires boto3"
                 ) from exc
-            region = (\n                os.getenv(REGION_ENV)\n                or os.getenv("AWS_REGION")\n                or os.getenv("AWS_DEFAULT_REGION")\n            )
+            region = (
+                os.getenv(REGION_ENV)
+                or os.getenv("AWS_REGION")
+                or os.getenv("AWS_DEFAULT_REGION")
+            )
             client = boto3.client("dynamodb", region_name=region)
         self.client = client
 
@@ -47,7 +51,8 @@ class DynamoDBAnchorStore:
             item = response.get("Item")
             if not item:
                 raise MonotonicAnchorUnavailable("independent anchor record is absent")
-            import json
+            if item.get("store_id", {}).get("S") != store_id:
+                raise MonotonicAnchorUnavailable("anchor key identity mismatch")
             anchor = json.loads(item["anchor_json"]["S"])
             generation = int(item["generation"]["N"])
             if anchor.get("generation") != generation:
@@ -58,48 +63,68 @@ class DynamoDBAnchorStore:
         except Exception as exc:
             raise MonotonicAnchorUnavailable("independent anchor read failed") from exc
 
-    def bootstrap(\n        self, floor: dict[str, Any], *, authority: str, store_id: str\n    ) -> dict[str, Any]:
+    def bootstrap(
+        self, floor: dict[str, Any], *, authority: str, store_id: str
+    ) -> dict[str, Any]:
         """One-time initialization. Never overwrite an existing anchor."""
-        anchor = build_anchor(floor, authority=authority, store_id=store_id, generation=1)
-        import json
+        anchor = build_anchor(
+            floor, authority=authority, store_id=store_id, generation=1
+        )
         try:
             self.client.put_item(
                 TableName=self.table_name,
                 Item={
                     "store_id": {"S": store_id},
                     "generation": {"N": "1"},
-                    "anchor_json": {\n                        "S": json.dumps(anchor, sort_keys=True, separators=(",", ":"))\n                    },
+                    "anchor_json": {
+                        "S": json.dumps(anchor, sort_keys=True, separators=(",", ":"))
+                    },
                 },
                 ConditionExpression="attribute_not_exists(store_id)",
             )
         except Exception as exc:
-            raise MonotonicAnchorUnavailable("anchor bootstrap failed or already initialized") from exc
+            raise MonotonicAnchorUnavailable(
+                "anchor bootstrap failed or already initialized"
+            ) from exc
         return anchor
 
     def advance(
-        self, current: dict[str, Any], new_floor: dict[str, Any], *,
-        authority: str, store_id: str,
+        self,
+        current: dict[str, Any],
+        new_floor: dict[str, Any],
+        *,
+        authority: str,
+        store_id: str,
     ) -> dict[str, Any]:
         """Atomic generation-conditional advance; no update if stale writer."""
         proposed = build_anchor(
-            new_floor, authority=authority, store_id=store_id,
+            new_floor,
+            authority=authority,
+            store_id=store_id,
             generation=current["generation"] + 1,
         )
-        validated = validate_advancement(\n            current, proposed, authority=authority, store_id=store_id\n        )
-        import json
+        validated = validate_advancement(
+            current, proposed, authority=authority, store_id=store_id
+        )
         try:
             self.client.put_item(
                 TableName=self.table_name,
                 Item={
                     "store_id": {"S": store_id},
                     "generation": {"N": str(validated["generation"])},
-                    "anchor_json": {\n                        "S": json.dumps(validated, sort_keys=True, separators=(",", ":"))\n                    },
+                    "anchor_json": {
+                        "S": json.dumps(validated, sort_keys=True, separators=(",", ":"))
+                    },
                 },
                 ConditionExpression="generation = :expected",
-                ExpressionAttributeValues={":expected": {"N": str(current["generation"])}},
+                ExpressionAttributeValues={
+                    ":expected": {"N": str(current["generation"])}
+                },
             )
         except Exception as exc:
-            raise MonotonicAnchorUnavailable("anchor CAS advancement rejected or failed") from exc
+            raise MonotonicAnchorUnavailable(
+                "anchor CAS advancement rejected or failed"
+            ) from exc
         return validated
 
 
