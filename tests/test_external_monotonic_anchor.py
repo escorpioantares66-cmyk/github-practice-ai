@@ -204,7 +204,18 @@ def test_advancement_calls_history_verifier_for_old_and_new_candidate(monkeypatc
         current, proposed, authority=AUTH, store_id=STORE,
         candidate_checkpoint=candidate_envelope(proposed),
     )
-    assert len(calls) == 2
+    assert len(calls) == 4
+
+
+
+def test_anchor_rejects_candidate_pin_older_than_floor_or_invalid_timestamp():
+    with pytest.raises(checkpoint.AuditCheckpointRollbackError):
+        anchor.build_anchor(
+            floor(candidate_sequence=2), authority=AUTH, store_id=STORE, generation=1
+        )
+    bad_timestamp = floor(candidate_created=float("nan"))
+    with pytest.raises(checkpoint.AuditCheckpointIntegrityError):
+        anchor.build_anchor(bad_timestamp, authority=AUTH, store_id=STORE, generation=1)
 
 
 def test_bootstrap_requires_complete_candidate_pin():
