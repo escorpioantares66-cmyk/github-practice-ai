@@ -1,5 +1,5 @@
 name: ci-hardened-v1.1
-run-name: Security qualification — ${{ github.ref_name }}
+run-name: Security qualification (latest candidate) — ${{ github.ref_name }}
 on:
   workflow_dispatch:
   push:
