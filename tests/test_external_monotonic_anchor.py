@@ -69,6 +69,17 @@ def test_anchor_exactly_binds_floor_and_candidate_identity():
             anchor.validate_floor_against_anchor(altered, a, authority=AUTH, store_id=STORE)
 
 
+def test_anchor_rejects_candidate_metadata_inconsistent_with_floor():
+    inconsistent = anchor.build_anchor(floor(), authority=AUTH, store_id=STORE, generation=1)
+    inconsistent["candidate_created_at"] = 99.0
+    with pytest.raises(checkpoint.AuditCheckpointIntegrityError):
+        anchor.validate_anchor(inconsistent, authority=AUTH, store_id=STORE)
+    inconsistent = anchor.build_anchor(floor(), authority=AUTH, store_id=STORE, generation=1)
+    inconsistent["candidate_head_hash"] = "f" * 64
+    with pytest.raises(checkpoint.AuditCheckpointIntegrityError):
+        anchor.validate_anchor(inconsistent, authority=AUTH, store_id=STORE)
+
+
 def test_anchor_rejects_missing_or_malformed_external_state():
     with pytest.raises(checkpoint.AuditCheckpointIntegrityError):
         anchor.validate_floor_against_anchor(floor(), None, authority=AUTH, store_id=STORE)
