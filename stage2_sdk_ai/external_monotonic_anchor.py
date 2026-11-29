@@ -19,10 +19,11 @@ from .audit_checkpoint_integrity import (
 ANCHOR_FIELDS = {
     "format_version", "authority", "store_id", "generation",
     "floor_sequence", "floor_head_hash", "floor_checkpoint_id",
-    "floor_created_at", "candidate_version_id", "candidate_sequence",
+    "floor_created_at", "floor_legacy_entries", "candidate_version_id", "candidate_sequence",
     "candidate_head_hash", "candidate_checkpoint_id", "candidate_created_at",
+    "candidate_legacy_entries",
 }
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 
 
 class MonotonicAnchorUnavailable(RuntimeError):
@@ -46,6 +47,9 @@ def validate_anchor(anchor: Any, *, authority: str, store_id: str) -> dict[str, 
         or isinstance(anchor.get("floor_sequence"), bool)
         or not isinstance(anchor.get("floor_sequence"), int)
         or anchor["floor_sequence"] < 0
+        or isinstance(anchor.get("floor_legacy_entries"), bool)
+        or not isinstance(anchor.get("floor_legacy_entries"), int)
+        or anchor["floor_legacy_entries"] < 0
         or not isinstance(anchor.get("floor_head_hash"), str)
         or len(anchor["floor_head_hash"]) != 64
         or any(c not in "0123456789abcdef" for c in anchor["floor_head_hash"])
@@ -64,6 +68,9 @@ def validate_anchor(anchor: Any, *, authority: str, store_id: str) -> dict[str, 
         or isinstance(anchor.get("candidate_sequence"), bool)
         or not isinstance(anchor.get("candidate_sequence"), int)
         or anchor["candidate_sequence"] < anchor["floor_sequence"]
+        or isinstance(anchor.get("candidate_legacy_entries"), bool)
+        or not isinstance(anchor.get("candidate_legacy_entries"), int)
+        or anchor["candidate_legacy_entries"] < 0
         or not isinstance(anchor.get("candidate_head_hash"), str)
         or len(anchor["candidate_head_hash"]) != 64
         or any(c not in "0123456789abcdef" for c in anchor["candidate_head_hash"])
@@ -77,10 +84,17 @@ def validate_anchor(anchor: Any, *, authority: str, store_id: str) -> dict[str, 
         or candidate_timestamp < timestamp
         or (
             anchor["candidate_sequence"] == anchor["floor_sequence"]
-            and anchor["candidate_head_hash"] != anchor["floor_head_hash"]
+            and (
+                anchor["candidate_head_hash"] != anchor["floor_head_hash"]
+                or anchor["candidate_legacy_entries"] != anchor["floor_legacy_entries"]
+            )
         )
     ):
         raise AuditCheckpointIntegrityError("external monotonic anchor fields invalid")
+    if authority == checkpoint_integrity.SANDBOX_AUTHORITY and (
+        anchor["floor_legacy_entries"] != 0 or anchor["candidate_legacy_entries"] != 0
+    ):
+        raise AuditCheckpointIntegrityError("sandbox anchor cannot contain legacy main-audit entries")
     return dict(anchor)
 
 
@@ -92,7 +106,7 @@ def _floor_candidate_envelope(floor: dict[str, Any]) -> dict[str, Any]:
         "store_id": floor["store_id"],
         "sequence": floor["candidate_sequence"],
         "head_hash": floor["candidate_head_hash"],
-        "legacy_entries": floor["legacy_entries"],
+        "legacy_entries": floor["candidate_legacy_entries"],
         "created_at": floor["candidate_created_at"],
         "checkpoint_id": floor["candidate_checkpoint_id"],
     }
@@ -105,7 +119,7 @@ def _anchor_floor_envelope(anchor: dict[str, Any]) -> dict[str, Any]:
         "store_id": anchor["store_id"],
         "sequence": anchor["floor_sequence"],
         "head_hash": anchor["floor_head_hash"],
-        "legacy_entries": 0,
+        "legacy_entries": anchor["floor_legacy_entries"],
         "created_at": anchor["floor_created_at"],
         "checkpoint_id": anchor["floor_checkpoint_id"],
     }
@@ -118,7 +132,7 @@ def _anchor_candidate_envelope(anchor: dict[str, Any]) -> dict[str, Any]:
         "store_id": anchor["store_id"],
         "sequence": anchor["candidate_sequence"],
         "head_hash": anchor["candidate_head_hash"],
-        "legacy_entries": 0,
+        "legacy_entries": anchor["candidate_legacy_entries"],
         "created_at": anchor["candidate_created_at"],
         "checkpoint_id": anchor["candidate_checkpoint_id"],
     }
@@ -128,7 +142,7 @@ def _require_complete_candidate_pin(floor: Any, *, authority: str, store_id: str
     checked = validate_trusted_checkpoint_floor(floor, authority=authority, store_id=store_id)
     required = {
         "candidate_version_id", "candidate_checkpoint_id", "candidate_sequence",
-        "candidate_head_hash", "candidate_created_at",
+        "candidate_head_hash", "candidate_created_at", "candidate_legacy_entries",
     }
     if not required.issubset(checked):
         raise AuditCheckpointIntegrityError("complete candidate checkpoint pin is required")
@@ -198,6 +212,8 @@ def validate_floor_against_anchor(
         "candidate_head_hash": checked_floor["candidate_head_hash"],
         "candidate_checkpoint_id": checked_floor["candidate_checkpoint_id"],
         "candidate_created_at": checked_floor["candidate_created_at"],
+        "floor_legacy_entries": checked_floor["legacy_entries"],
+        "candidate_legacy_entries": checked_floor["candidate_legacy_entries"],
     }
     if any(checked_anchor[key] != value for key, value in expected.items()):
         raise AuditCheckpointRollbackError(
@@ -224,11 +240,13 @@ def build_anchor(
         "floor_head_hash": checked["head_hash"],
         "floor_checkpoint_id": checked["checkpoint_id"],
         "floor_created_at": checked["created_at"],
+        "floor_legacy_entries": checked["legacy_entries"],
         "candidate_version_id": checked["candidate_version_id"],
         "candidate_sequence": checked["candidate_sequence"],
         "candidate_head_hash": checked["candidate_head_hash"],
         "candidate_checkpoint_id": checked["candidate_checkpoint_id"],
         "candidate_created_at": checked["candidate_created_at"],
+        "candidate_legacy_entries": checked["candidate_legacy_entries"],
     }
 
 
@@ -251,6 +269,7 @@ def validate_advancement(
         new["floor_head_hash"] != old["floor_head_hash"]
         or new["floor_checkpoint_id"] != old["floor_checkpoint_id"]
         or new["floor_created_at"] != old["floor_created_at"]
+        or new["floor_legacy_entries"] != old["floor_legacy_entries"]
     ):
         raise AuditCheckpointRollbackError("same-sequence floor identity change rejected")
     if new["floor_created_at"] < old["floor_created_at"]:
@@ -265,7 +284,7 @@ def validate_advancement(
     if new["candidate_sequence"] == old["candidate_sequence"] and any(
         new[key] != old[key] for key in (
             "candidate_head_hash", "candidate_checkpoint_id",
-            "candidate_created_at", "candidate_version_id",
+            "candidate_created_at", "candidate_version_id", "candidate_legacy_entries",
         )
     ):
         raise AuditCheckpointRollbackError("same-sequence candidate identity fork rejected")
@@ -278,7 +297,7 @@ def validate_advancement(
         candidate_checkpoint, authority=authority, store_id=store_id
     )
     if any(candidate[key] != new[f"candidate_{key}"] for key in (
-        "sequence", "head_hash", "checkpoint_id", "created_at"
+        "sequence", "head_hash", "checkpoint_id", "created_at", "legacy_entries"
     )):
         raise AuditCheckpointIntegrityError(
             "proposed candidate envelope does not match pinned candidate metadata"
