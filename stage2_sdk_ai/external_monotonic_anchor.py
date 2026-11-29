@@ -94,7 +94,9 @@ def validate_anchor(anchor: Any, *, authority: str, store_id: str) -> dict[str, 
     if authority == checkpoint_integrity.SANDBOX_AUTHORITY and (
         anchor["floor_legacy_entries"] != 0 or anchor["candidate_legacy_entries"] != 0
     ):
-        raise AuditCheckpointIntegrityError("sandbox anchor cannot contain legacy main-audit entries")
+        raise AuditCheckpointIntegrityError(
+            "sandbox anchor cannot contain legacy main-audit entries"
+        )
     return dict(anchor)
 
 
@@ -150,7 +152,10 @@ def _require_complete_candidate_pin(floor: Any, *, authority: str, store_id: str
         raise AuditCheckpointRollbackError("candidate checkpoint cannot precede trusted floor")
     if (
         checked["candidate_sequence"] == checked["sequence"]
-        and checked["candidate_head_hash"] != checked["head_hash"]
+        and (
+            checked["candidate_head_hash"] != checked["head_hash"]
+            or checked["candidate_legacy_entries"] != checked["legacy_entries"]
+        )
     ):
         raise AuditCheckpointRollbackError(
             "candidate at floor sequence must match the trusted floor head"
