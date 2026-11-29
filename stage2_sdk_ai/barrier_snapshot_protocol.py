@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import copy
 import hmac
+import math
 import re
 import threading
 import uuid
@@ -292,11 +293,23 @@ def verify_barrier(
         if (
             isinstance(clock_uncertainty_seconds, bool)
             or not isinstance(clock_uncertainty_seconds, (int, float))
+            or not math.isfinite(clock_uncertainty_seconds)
             or clock_uncertainty_seconds < 0
             or clock_uncertainty_seconds > max_clock_uncertainty_seconds
             or isinstance(clock_skew_seconds, bool)
             or not isinstance(clock_skew_seconds, (int, float))
+            or not math.isfinite(clock_skew_seconds)
             or abs(clock_skew_seconds) > max_clock_skew_seconds
+            or isinstance(max_clock_uncertainty_seconds, bool)
+            or not isinstance(max_clock_uncertainty_seconds, (int, float))
+            or not math.isfinite(max_clock_uncertainty_seconds)
+            or max_clock_uncertainty_seconds < 0
+            or isinstance(max_clock_skew_seconds, bool)
+            or not isinstance(max_clock_skew_seconds, int)
+            or max_clock_skew_seconds < 0
+            or isinstance(max_age_seconds, bool)
+            or not isinstance(max_age_seconds, int)
+            or not 1 <= max_age_seconds <= MAX_BARRIER_LIFETIME_SECONDS
         ):
             return False
         lifetime = expires - issued
