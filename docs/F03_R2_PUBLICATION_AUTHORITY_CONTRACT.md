@@ -1,10 +1,10 @@
 # F-03-R2: Independent Monotonic Anchor Publication Authority
 
-**Status:** Revised engineering contract submitted for independent review  
+**Status:** Consolidated revision submitted for independent round-3 review  
 **PR:** #58 (must remain draft and unmerged)  
 **Design baseline:** `faca4dbc876b4b49902e77f9f61b72847a008723`  
 **Prior contract:** `7cfcc72d296329c2990d7cb27f68e93444f774d7`  
-**Review addressed:** `docs/F03_R2_INDEPENDENT_DESIGN_REVIEW.md`, commit `6f82efd1735072894770d26152fe54501c04167e`  
+**Reviews addressed:** Round 1 `docs/F03_R2_INDEPENDENT_DESIGN_REVIEW.md` (review branch commit `6f82efd1735072894770d26152fe54501c04167e`); round 2 `docs/F03_R2_INDEPENDENT_DESIGN_REVIEW_ROUND2.md` (review branch commit `efc88cf`, reviewing contract `c72a82bfa3865b8b8299bcb040109dc02876b5ec`)  
 **Decision preserved:** Replace caller-held publisher credentials with a separately administered publication authority.  
 **Audit evidence decision preserved:** The authority verifies against a separately administered, read-only audit-history copy. The application's writable audit file is not an authority verification source.
 
@@ -538,6 +538,39 @@ Recovery preserves the old anchor, audit snapshots, receipts, publication eviden
 
 Mocks may establish logic but do not qualify real storage immutability, IAM isolation, service identity, key custody, or restore semantics. Live AWS qualification is a separate explicitly authorized phase; this contract authorizes no provisioning or deployment.
 
+### Additional adversarial tests required by the round-2 review
+
+29. **Create-only bootstrap:** two concurrent first-bootstrap attempts produce exactly one winner; the losing attempt cannot overwrite the anchor, pin, genesis record, or publication intent.
+30. **Bootstrap evidence completeness:** missing, stale, mismatched, or incorrectly signed initial floor, candidate, checkpoint, store/account/table identity, approver roster, or genesis snapshot prevents bootstrap.
+31. **Bootstrap crash recovery:** crash after each durable bootstrap step (genesis, initial pin, intent witness, conditional anchor create, completion witness) resumes idempotently or remains quarantined; it never creates a second genesis or silently retries with different content.
+32. **Write-ahead publication intent:** crash before anchor CAS leaves a pending intent and unchanged anchor; crash after CAS but before completion is reconciled as the same proposed digest; unrelated anchor content is detected as tampering.
+33. **External witness rollback:** restoring authority evidence and anchor storage together while the custodian witness remains advanced is detected; deleting or rolling back the pin/evidence store is detected by an independent witness.
+34. **Decision evidence direct ingress:** an approval, denial, revocation, or roster change submitted directly by an authorized approver is accepted and verifiable without an application request; application impersonation or forwarding is rejected.
+35. **Decision suppression and ordering:** a revocation accepted before a decision's custodian acceptance time invalidates it; a later revocation follows the defined effective-time policy; delayed, duplicated, reordered, and unavailable revocation feeds fail closed within the configured propagation bound.
+36. **Approver roster genesis and change:** unsigned initial roster, unilateral roster update, unauthorized delegation, expired eligibility, and replayed roster version are rejected; dual-domain signed roster updates are accepted.
+37. **As-of validity:** expiry and revocation are evaluated against the custodian's immutable acceptance timestamp; authority wall-clock changes cannot resurrect expired/revoked evidence.
+38. **Approval enforcement points:** each listed approval-sensitive operation is blocked when independent evidence, current anchor, current verified snapshot, suffix, or reconciliation check is absent or invalid.
+39. **Candidate deterministic ordering:** shuffled listing order yields the same candidate; exact ties are resolved only by the specified canonical key; two different contents at the same highest sequence are rejected as a fork.
+40. **Invalid newest candidate:** an invalid highest-ranked candidate blocks publication; the authority never silently skips it to publish an older candidate.
+41. **Floor lifecycle:** unauthorized floor writes, stale floor, floor/candidate mismatch, and floor not bound to the current anchor are rejected.
+42. **Checkpoint signer separation:** application, publisher, or custodian identities cannot mint/replace a checkpoint signature; only the separately authorized checkpoint domain can sign the exact store/sequence/hash/candidate/version scope.
+43. **Bundle reference removal:** unexpected or caller-supplied staging/bundle references are rejected because the publication request schema does not accept them.
+44. **Key-class coverage:** trust ceremony, rotation overlap, retirement, revocation, compromise quarantine, historical verification, and recovery are exercised independently for custodian, checkpoint, approver, and producer credential/key classes.
+45. **Backdated signature after compromise:** evidence first observed after the earliest plausible compromise time is rejected even if its claimed signing time predates compromise; evidence already accepted into a pinned snapshot before compromise remains verifiable under the defined historical policy.
+46. **Revocation propagation:** authority rejects a revoked key/approver within the configured maximum propagation interval; inability to refresh revocation state beyond that interval fails closed.
+47. **Canonicalization test vectors:** independent implementations produce identical RFC 8785 bytes and domain-separated hashes; duplicate keys, non-NFC strings, unsafe integers, negative zero, floats where integers are required, and alternate encodings are rejected.
+48. **Nonce-bound barrier:** replayed, expired, wrong-store, wrong-authority, wrong-request, or pre-request barriers are rejected; a valid post-request barrier binds the random nonce and required high-water.
+49. **On-demand snapshot freshness:** snapshot creation after the barrier includes the barrier high-water; unavailable or lagging snapshot generation returns replication lag and never falls back to an older periodic snapshot.
+50. **Clock skew:** clock drift beyond the configured bound, backward clock movement, and uncertain time prevent publication and approval-sensitive transitions.
+51. **Epoch/store replacement:** sequence reset under an existing store ID is rejected; a new store ID requires fresh bootstrap and an immutable cross-reference to the retired store.
+52. **Genesis/import semantics:** an imported legacy audit file cannot be mistaken for custodian-authenticated history; genesis marker and optional legacy archive digest are explicit and independently signed.
+53. **Snapshot resource limits:** oversized manifests, excessive segment counts, deep chains, pathological event sizes, and request floods are rate/size limited without accepting partial verification.
+54. **Two-person enforcement:** one identity, one session, one compromised admin domain, or the management/root account alone cannot satisfy the cross-domain quorum.
+55. **Account-boundary tests:** application, authority, custodian, approver/checkpoint, and evidence/alerting accounts cannot assume one another's administrative roles; organization-management/root recovery paths are tested.
+56. **Availability break-glass:** authority/custodian outage never enables a fail-open publication; integrity-preserving emergency operation requires independent evidence and quorum, otherwise approval-sensitive actions remain suspended.
+57. **Retention and recovery:** evidence remains verifiable for the approved retention period after key rotation, service restart, account recovery, and restore; premature deletion is detected.
+58. **Deployment profile gate:** a single-operator or single-account deployment cannot be reported as satisfying the high-assurance production profile.
+
 ## 13. Acceptance criteria
 
 F-03-R2 remains open until all of the following are evidenced:
@@ -608,3 +641,120 @@ Independent reviewers are asked to:
 5. Confirm that no numeric policy value, trust relationship, signer, administrator, or recovery authority is left ambiguous at implementation time.
 
 **Review disposition requested:** approve the revised contract for implementation planning, request specific changes, or reject it with evidence and required remediation. This submission authorizes no implementation or infrastructure changes.
+
+
+## 16. Round 3 consolidated normative amendments (C1–C7 and implementation-safety clarifications)
+
+This section is normative and resolves the round-2 review items C1–C7. If earlier wording conflicts with this section, this section controls. The architecture remains a separately administered publication authority, an independent audit custodian, and an independent decision/checkpoint trust domain. These amendments do not authorize implementation or infrastructure changes.
+
+### 16.1 C1 — First-time bootstrap and recovery boundary
+
+Bootstrap is a distinct, create-only ceremony, not an ordinary advancement and never a repair operation.
+
+Before bootstrap, the accountable risk owner and independent reviewer must approve a bootstrap manifest binding: a newly allocated immutable `store_id`; cloud account, region, table and namespace identity; exact anchor key; v3 schema version; configured S3 floor source; exact candidate object and VersionId; candidate digest; checkpoint ID and signer; audit-custodian authority; genesis snapshot/manifest; initial approver-roster version; policy version; and the identities of the two bootstrap approvers. The manifest and all source evidence are retained in the custodian's immutable record.
+
+The sequence is:
+1. Allocate a never-before-used `store_id` and verify that the target anchor item, publication-evidence namespace, and snapshot-pin namespace are absent. A pre-existing item or namespace aborts bootstrap; it is not overwritten or adopted.
+2. Independently verify the initial floor, exact candidate VersionId, checkpoint signature and scope, account/table identity, genesis chain, and initial approver roster.
+3. The custodian commits the genesis event and signed full-history snapshot. The initial snapshot pin is accepted through the same durable acceptance protocol as §5.2; it is not inferred from a caller-provided value.
+4. The authority writes a signed bootstrap intent and the custodian records its digest as an external witness before any anchor write.
+5. The authority performs a conditional create requiring the anchor item not to exist. The initial anchor is generation 1 and must satisfy the existing v3 validation rules.
+6. The authority records completion, including the resulting canonical anchor digest, in its independently retained publication evidence; the custodian appends a completion witness.
+7. Independent read-back verifies the exact anchor, pin, genesis snapshot, intent and completion records. The store remains unavailable for approval-sensitive use until this read-back and two-person sign-off succeed.
+
+Any interruption is recovered by inspecting the immutable intent and completion records and reconciling exact digests. It must never create a second genesis, replace an existing anchor, or select new bootstrap evidence during retry. Bootstrap concurrency must have one winner. A losing attempt is rejected and alerted.
+
+An unrecoverable loss of continuity cannot restart sequence/generation under the same `store_id`. Recovery requires a new `store_id`, a fresh bootstrap, and a custodian-signed retirement/cross-reference record binding the new store to the old store's last independently witnessed state. The old store is permanently marked retired; its evidence remains retained. A new store is not represented as cryptographic continuation of the old one.
+
+### 16.2 C2 — Independent decision-evidence ingress and enforcement
+
+Approvers or an independently administered approval service submit signed approval, denial, revocation, cancellation, suspension, override, and approver-roster decisions directly to the audit custodian's decision-ingress endpoint. The application may receive a copy for workflow display but is neither the required transport nor an authority for submitting, changing, delaying, or suppressing the authoritative decision. The custodian authenticates the approver/service identity and records the signed decision before returning a signed acceptance receipt.
+
+Approver trust roots and the eligibility/delegation roster are controlled by a distinct approval-governance domain, separate from the application, publication authority, and audit custodian. The initial roster is a genesis trust statement signed by two distinct bootstrap principals: one authorized authority-domain administrator and one authorized custodian-domain administrator. Neither principal can unilaterally add itself or another approver. Subsequent roster/delegation/policy changes are versioned, signed decisions submitted directly to the custodian and require two-person approval across the governance and custodian domains. Every decision binds the prior roster/policy version and the resulting version.
+
+The custodian assigns an immutable `accepted_at` timestamp from its trusted clock when it durably commits a decision. Expiry and revocation are evaluated as of this recorded acceptance time and against the signed roster/policy version applicable at that time. The verifier uses a signed, versioned status index/checkpoint derived from the complete custodian chain; each index includes its covered sequence/hash and proof of continuity. The authority must verify that index against the current verified snapshot and receipt barrier. It need not rescan all historical decisions for every request, but it must fail closed if the index is stale, incomplete, or cannot prove the relevant approver's eligibility and revocation state.
+
+The following operations are approval-sensitive and must be enforced by the publication authority before anchor publication and by the application/service boundary before the corresponding business transition is committed: initial authorization/grant; execution or acceptance of a consequential sandbox action; publication/advancement based on an approval checkpoint; override or break-glass transition; and any transition that relies on an approval not known to be revoked, suspended, or expired. The application-side check is not a substitute for the authority's independent check. Where an action is executed outside the publication flow, its independently signed decision receipt must be verified at that action's independent enforcement boundary. Missing, stale, unavailable, or mismatched decision evidence blocks the action.
+
+A denial/revocation accepted by the custodian is authoritative even if the application never mirrors it. The application mirror is a projection only. The custodian's signed decision receipt and chain position are the evidence of acceptance; the contract does not claim to detect an unsubmitted decision that no independent approver or service has issued.
+
+### 16.3 C3 — Write-ahead intent, crash consistency, and third-domain witness
+
+The publication sequence in §7.2 is amended. Snapshot acceptance/pin advancement occurs after full snapshot verification and before publication decision, as §5.2 requires. It is independent of whether the anchor advancement later succeeds. The former §7.2 step 14 wording that appears to advance the pin after publication is superseded: no second or post-publication pin update is performed.
+
+Before the conditional anchor write, the authority must durably create a write-ahead publication-intent record in its protected evidence store and submit the intent digest to the audit custodian for append-only witnessing. The intent binds store/account/table identity, request ID, expected generation and previous anchor digest, proposed next generation and canonical anchor digest, exact floor/candidate/checkpoint identities and VersionId, accepted snapshot ID/high-water/hash/pin, decision-evidence references, policy version, and authority build identity. The custodian returns a signed witness receipt only after durable commit. The authority must not attempt the anchor write without that receipt.
+
+Then the authority performs the conditional anchor write. After success, it records a completion record binding the intent ID, actual resulting anchor digest/generation, write outcome and witness receipt; the custodian appends a completion witness. If the write response is lost, the authority reads the anchor and reconciles it against the exact intent digest before deciding whether the write succeeded. It must never issue a second, different proposed payload under the same intent.
+
+Recovery behavior is deterministic:
+- Intent witnessed, anchor still equals the expected previous value: the write did not take effect; retry the same conditional write only after revalidating all still-current evidence and policy.
+- Intent witnessed, anchor equals the proposed digest/generation: treat the write as applied and complete the record idempotently.
+- Anchor matches neither expected previous nor proposed value: quarantine and raise `PUBLICATION_EVIDENCE_MISMATCH`; do not overwrite.
+- Completion witness exists but anchor is behind or differs: raise rollback/tamper alert and fail closed.
+
+The custodian's append-only witness chain is a third-domain witness for each bootstrap and publication intent/completion, independent of both the anchor table and the authority's evidence/pin stores. Restoring the anchor and authority stores together cannot roll back the custodian witness. The snapshot pin and publication-evidence store receive the same deletion, restore, immutability, and independent monitoring protections as the anchor. Any loss or regression of these records relative to the custodian witness is a security incident, not an automatic repair opportunity.
+
+### 16.4 C4 — Deterministic candidate/floor selection and checkpoint signer
+
+The publication request schema does not contain a staging-bundle or candidate-reference field. Remove the phrase "untrusted lookup hint" from §7.1: callers cannot nominate a bundle or influence source selection through an untrusted reference.
+
+The authority uses a fixed, version-controlled allowlist of floor and candidate locations and performs selection itself. For a given store, it enumerates all candidate versions in the configured source that pass basic identity/scope filtering, then orders eligible candidates by: (1) highest checkpoint sequence; (2) highest custodian/independent checkpoint issue sequence; and (3) lexicographically smallest canonical candidate identity as a deterministic tie-breaker. The exact ordering tuple and policy version are recorded in the intent. If two candidates at the highest sequence bind different checkpoint hashes, candidate identities, or content digests, the set is a fork and publication is rejected. If the highest-ranked candidate is invalid, expired, improperly signed, or inconsistent, publication is blocked; the authority must not skip it and silently publish an older candidate. A lower candidate is considered only after the invalid newer candidate is explicitly quarantined through an independently recorded disposition and a new selection request is made under a new request ID.
+
+The floor is written only by a dedicated floor-publisher identity in the evidence/checkpoint administrative domain, not by the application or ordinary publisher caller. A floor update is append-only/versioned, signed, and bound to store ID, floor sequence/hash, candidate/checkpoint identity, exact S3 VersionId, policy version and publication-intent/request scope. The floor advances only after the corresponding evidence has been independently accepted and is never lowered in place. The authority verifies the floor against the current anchor and verified audit snapshot before candidate selection; missing, stale, or conflicting floor evidence blocks publication.
+
+The checkpoint producer/signer belongs to the separate evidence/checkpoint domain. It is not the application, publication authority, or audit custodian. Its signing authority is constrained to the exact checkpoint schema and store/scope; it cannot write the anchor, mutate the audit chain, administer approver eligibility, or change the trust roots used to verify its own signatures. Checkpoint content is derived from the independently verified custodian chain and approved decision evidence, not from application-local audit data. The authority validates the checkpoint signature, signer authorization, exact store/authority, sequence/hash, candidate identity, and exact object VersionId.
+
+### 16.5 C5 — Complete key lifecycle and compromise-time semantics
+
+The key-management requirements in §9.2 apply independently to every cryptographic identity class: custodian receipt/manifest/witness signing keys; checkpoint/floor signing keys; approver and roster signing keys; and producer workload credentials or signing keys. Each class has its own trust owner, inventory, authorization scope, rotation schedule, revocation channel, historical verification policy, and compromise drill. No key class inherits trust solely because another domain presented it.
+
+The permitted asymmetric signature suite is ECDSA P-256 with SHA-256 or RSA-PSS with SHA-256 and a minimum 3072-bit modulus. Hash-chain and content digests use SHA-256 with explicit domain separation and versioned purpose labels. Cross-domain signatures must not use a shared HMAC secret. Canonical bytes are signed, not a reserialized object chosen by the verifier. Keys are generated and used in HSM/KMS-backed or equivalently certified non-exportable custody; exportable private-key files and application-held signing secrets are prohibited. Signing operations are restricted to dedicated workload identities and audited; administrators cannot silently invoke a workload signing identity.
+
+A compromise time is represented by the earliest plausible compromise time established by incident evidence, not a signer-asserted signing timestamp. Evidence accepted into a custodian-pinned snapshot before that time remains historically verifiable subject to its original scope and policy. Evidence not already accepted into such a pinned snapshot before the earliest plausible compromise time is not trusted merely because it carries an earlier claimed signing time. It must be quarantined and independently reissued through a new decision/attestation; reissuance must not rewrite the original history.
+
+Revocation records are delivered directly to the custodian and independently replicated to the authority. The maximum revocation-state propagation interval is a required numeric deployment parameter, capped at 60 seconds. If the authority cannot prove it has a revocation checkpoint no older than that interval, it fails closed for affected key/approver classes. Rotation overlap, key retirement, compromise quarantine, revocation, historical verification and recovery drills are required for every key class, not only custodian keys.
+
+### 16.6 C6 — Request-bound barrier, snapshot cadence, clock, and epoch
+
+For each publication request, after authenticating the caller and assigning the scoped request ID, the authority generates a cryptographically random 256-bit nonce and records the challenge-creation time. It sends the nonce, store ID, authority ID, request ID and challenge timestamp to the custodian. The custodian returns a signed barrier binding those fields, the custodian's accepted high-water sequence/hash, and its commit timestamp. The barrier must be generated after the challenge; it is single-use and expires no later than 5 minutes after issuance. A receipt or barrier from an earlier request is not sufficient. The barrier's high-water sequence is the minimum snapshot sequence required for this request.
+
+The custodian's `latest` snapshot operation is on-demand for publication: after issuing the request-bound barrier, it must materialize or identify an immutable snapshot whose high-water includes that barrier. Periodic snapshots may be retained for history but cannot substitute for the request-bound snapshot. If snapshot generation cannot reach the barrier within the configured service deadline, the authority returns `AUDIT_REPLICATION_LAG` and does not use an older snapshot.
+
+The only suffix definition is: current verified snapshot high-water sequence minus the checkpoint sequence, after signature, chain, prefix-extension, request-bound barrier, and freshness checks. The persisted pin is only a non-regression lower bound. All references to "monotonic accepted high-water" as the suffix input are replaced by "current verified snapshot high-water".
+
+Snapshot age is computed from the custodian-signed snapshot creation time and the authority's trusted, synchronized clock. The permitted absolute clock skew is at most 5 seconds. The clock source, synchronization monitoring, maximum snapshot age, challenge lifetime, service deadline and maximum suffix are explicit deployment settings approved by the risk owner. Clock rollback, skew above 5 seconds, loss of trusted time, or an unset policy value fails closed.
+
+A sequence epoch is not added to the v3 anchor schema under this contract. An unrecoverable restore, sequence reset, or genesis replacement requires a new immutable `store_id` and the fresh bootstrap procedure in §16.1. The new store's signed retirement/cross-reference record identifies the old store and its last independently witnessed sequence/hash/generation. The old chain is never restarted or relabeled.
+
+### 16.7 C7 — Canonical schema change and genesis semantics
+
+The producer/store/authority fields required by §4.1 constitute an explicit audit event-schema and hash-chain schema change. They must be versioned as a new event schema and receive a separate schema-change review before implementation. That review must approve the exact canonical envelope, domain-separation labels, compatibility behavior, migration/retention strategy and test vectors. This is not a v3 anchor-schema change; no v3 anchor fields are added here.
+
+Canonical JSON uses RFC 8785 (JCS) over UTF-8. Duplicate object keys and invalid UTF-8 are rejected before canonicalization. Strings must be Unicode NFC; non-NFC strings are rejected rather than silently rewritten. Numeric fields used for sequences, generations, timestamps and counts are non-negative safe integers no greater than 9,007,199,254,740,991; floating-point values, NaN, infinities, negative zero and values outside the permitted field-specific range are rejected. Event hashes are computed as SHA-256 over the domain label `F03-AUDIT-EVENT-v1\0` concatenated with the canonical event bytes. Receipt, manifest, barrier, decision, intent and completion digests use distinct versioned domain labels. Independent implementations must share published positive and negative test vectors.
+
+The custodian starts a new chain at sequence 1 with a signed genesis event. Existing application-local audit history is not silently imported as if it had been custodian-authenticated. If retained for forensic continuity, it is stored as a separately labeled legacy archive whose digest and source metadata are referenced by the genesis event; it is explicitly marked untrusted historical input and does not occupy custodian sequence numbers or satisfy the full-chain verification requirement. The first authoritative snapshot begins at sequence 1 and includes the genesis event. The local mirror adopts sink-assigned sequence numbers and hashes after reconciliation.
+
+### 16.8 Implementation-safety requirements for resource limits, accounts, quorum, and liveness
+
+The target high-assurance deployment uses separate cloud accounts for: application workloads; publication authority and anchor; audit custodian; approval/checkpoint governance; and evidence/alerting. The organization management/root account is an implicit administrator and must be treated as a separate trust root: hardware-backed MFA, no routine workloads, tightly limited break-glass, independent logging, and two-person approval for changes affecting member-account trust, billing/ownership, or recovery. No management-account principal may alone satisfy a cross-domain approval quorum.
+
+Two-person approval is enforced by a signed approval workflow, not a prose requirement or an IAM condition alone. Each required approver signs the exact canonical change digest with a separately held hardware-backed credential. The workflow verifies distinct human identities, distinct administrative domains, role eligibility, policy version and non-replay; both signatures are retained in the custodian chain before the change is applied. A single identity, shared session, delegated common key, or management/root account alone cannot satisfy quorum.
+
+The high-assurance production profile requires distinct accountable operator groups, an independent risk owner, and a named independent human security reviewer. A single-operator or single-account arrangement may be used only for isolated development with synthetic data; it cannot claim F-03-R2 production qualification or close the finding. No lower-assurance profile silently waives the trust-boundary requirements.
+
+The authority/custodian service objective is 99.9% monthly availability for the approval-sensitive verification path, measured separately from the application. Availability break-glass is not an integrity bypass: during authority/custodian outage, approval-sensitive operations are suspended or queued without being treated as authorized. Integrity-preserving recovery may resume only after independent verification and quorum; no fail-open publication or local-log fallback is permitted.
+
+Before deployment, the risk owner must approve and record finite numeric limits for maximum batch events, maximum event bytes, maximum snapshot bytes/segments, maximum reason length, per-caller and per-store request rates, maximum chain-verification work/deadline, evidence retention period, snapshot age, suffix, and revocation propagation. Defaults are prohibited. The reason field is limited to 1,024 UTF-8 bytes; append batches are limited to 100 events. Other limits must be selected from measured capacity and risk analysis, versioned in policy, and covered by boundary tests. Evidence retention must be at least the applicable legal/contractual retention requirement and must never be shorter than the period during which any retained signature must remain verifiable. The retention value and legal basis must be recorded before qualification.
+
+Full-chain verification remains the normative verification model. An optimization may begin from a previously pinned prefix only when it verifies a cryptographic inclusion/consistency proof from that exact pinned sequence/hash to the current snapshot high-water and verifies every new suffix event. It may not trust an arbitrary segment checkpoint or skip the proof of prefix continuity.
+
+### 16.9 Round-2 review traceability and superseded wording
+
+The round-1 and round-2 review artifacts are retained on the review branch and are identified by their exact file paths and commits in the header and review request. They are not represented as files in the PR branch unless separately copied there. Round 3 must identify the exact contract commit and the exact review artifact commit.
+
+The following earlier statements are superseded by this section: (a) pin advancement after publication in §7.2; (b) any non-request-bound receipt/barrier as sufficient freshness evidence in §5.3; (c) any implication that periodic snapshots can satisfy the per-request barrier; (d) any "new epoch/namespace" under the same store ID in §5.4; (e) any suggestion that the caller supplies a bundle/staging reference in §7.1; (f) any reliance on signer-claimed signing time to determine pre-compromise validity in §9.2; and (g) any implicit use of local audit history as the genesis of the custodian chain.
+
+### 16.10 Round-3 acceptance gates
+
+In addition to §13, implementation planning cannot be approved until the separate audit event-schema review is accepted; the high-assurance account and operator topology is evidenced; all numeric deployment limits and clock/revocation bounds are approved; the two-person signature workflow is demonstrated; direct decision ingress and roster bootstrap are qualified; write-ahead intent and third-domain witness recovery are tested; and the named independent human security reviewer accepts the resulting design and later implementation evidence. The round-3 AI review is advisory and does not satisfy the human-review gate.
+
