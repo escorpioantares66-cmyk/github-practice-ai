@@ -38,10 +38,10 @@ jobs:
           ruff check .
       - name: Focused approval recovery tests
         run: |
-          PYTHONPATH=. CI=true OPENAI_API_KEY=sk-test-mocked pytest -q -o addopts="" tests/test_approval_write_failure.py tests/test_approval_hardening.py tests/test_sandbox_approval_authority.py
+          PYTHONPATH=. CI=true OPENAI_API_KEY=sk-test-mocked pytest -q -ra -o addopts="" tests/test_approval_write_failure.py tests/test_approval_hardening.py tests/test_sandbox_approval_authority.py
       - name: Tests + Coverage 80% gate
         run: |
-          PYTHONPATH=. CI=true OPENAI_API_KEY=sk-test-mocked coverage run -m pytest -q -o addopts=""
+          PYTHONPATH=. CI=true OPENAI_API_KEY=sk-test-mocked coverage run -m pytest -q -ra -o addopts=""
           coverage report --fail-under=80
           coverage json
       - name: Build wheel + sdist
