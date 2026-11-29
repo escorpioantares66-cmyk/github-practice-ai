@@ -83,7 +83,7 @@ def test_parser_rejects_duplicate_keys():
 
 def test_parser_rejects_invalid_utf8_and_non_json_constant():
     with pytest.raises(schema.AuditSchemaError):
-        schema.parse_json(b'{"x":"\\xff"}')
+        schema.parse_json(b'{"x":"\xff"}')
     with pytest.raises(schema.AuditSchemaError):
         schema.parse_json(b'{"x":NaN}')
 
