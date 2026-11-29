@@ -14,7 +14,15 @@
 
 The issuer limited action-execution barriers to 60 seconds, but the verifier used only the caller-supplied general max-age policy (default 300 seconds). A correctly signed action-execution claim with a lifetime above 60 seconds could therefore be accepted by a verifier configured with a 300-second general maximum.
 
-**Correction:** Verifier now applies `min(max_age_seconds, 60)` for `action_execution` requests, independently of issuer behavior. A regression test constructs an issuer-signed claim with a 61-second lifetime and verifies rejection. Code and test are in commit `324fd4bac2e0cc68afc8f0c6937b6b7d67e77ffe`.
+**Correction:** Verifier now applies `min(max_age_seconds, 60)` for `action_execution` requests, independently of issuer behavior. A regression test constructs an issuer-signed claim with a 61-second lifetime and verifies rejection. Code and regression test were implemented in `324fd4bac2e0cc68afc8f0c6937b6b7d67e77ffe`; a Ruff E501 issue in that commit was corrected in `dd7982b702a2df82aa862a95d08b02dd1fad3852`.
+
+
+## Skip disposition
+The verbose full-suite run reports two skips:
+- `tests/test_openai_sdk_transport_compat.py:16` — the candidate HTTPX2 stack is installed in its dedicated CI job.
+- `tests/test_sdk_transport_network_compat.py:23` — the candidate HTTPX2 stack is installed in its dedicated CI job.
+
+These are intentional dependency-stack skips, not skipped WP2 tests. The dedicated SDK transport jobs for Python 3.13, 3.14, and experimental 3.15 passed in run 46247444793. The WP2 custodian append tests are exercised by the full suite; their implementation remains reference-only and not production-qualified.
 
 ## Scoped review outcome
 No additional code-level blocking finding was confirmed in the inspected paths. This is a limited source review, not a full line-by-line audit of every changed file or a formal threat-model validation.
