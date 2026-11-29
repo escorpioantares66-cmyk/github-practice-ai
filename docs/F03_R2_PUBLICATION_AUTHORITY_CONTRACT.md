@@ -274,6 +274,19 @@ The custodian's latest operation must be linearizable relative to acknowledged a
 
 
 
+
+
+### 5.3.1 Trusted-clock and barrier-age protocol (planning completion)
+
+**Clock sources and trust:** each custodian, publication-authority and action-executor runtime must use an authenticated time service backed by at least two independently administered sources. The implementation records source identity, last successful synchronization, measured offset, uncertainty and synchronization state. A local monotonic clock (not wall-clock time) measures elapsed time from barrier receipt to use; wall-clock timestamps are for signed evidence and cross-system correlation, not the sole age calculation.
+
+**Acceptance limits:** the deployment's trusted-time policy must specify the source configuration, polling/holdover policy, maximum uncertainty, maximum offset and alert thresholds. The contract ceilings are absolute offset/skew of five seconds and barrier age of 300 seconds for publication or 60 seconds for consequential action; the risk owner may set tighter limits. The runtime must establish the time-health state at barrier receipt and re-check it immediately before effect/publication. Barrier age is computed conservatively as signed issuance-to-receipt uncertainty plus monotonic elapsed time; uncertainty is added, never subtracted. The trusted clock must be capable of detecting wall-clock rollback independently of monotonic elapsed time.
+
+**Fail-closed conditions:** loss of both authenticated sources beyond approved holdover, uncertainty/offset above policy, monotonic clock reset or discontinuity, wall-clock rollback, source disagreement beyond policy, or missing time-health telemetry invalidates the barrier and blocks the governed operation. Restart/reboot invalidates outstanding barriers. No barrier age is reset by retry, queueing, process restart or conversion between wall and monotonic time. A fresh nonce/barrier is required after any invalidation.
+
+**Evidence:** record clock-health state and source identifiers with barrier receipt, action/publication decision and denial. Emit alert to the independent evidence domain on threshold breach, rollback, source loss or attempted operation under uncertain time. Qualification must test source loss, rollback, reboot, monotonic discontinuity, excessive uncertainty, spoofed source and recovery; recovery requires healthy synchronization continuously for the risk-owner-approved stabilization interval before governed operations resume.
+
+
 ### 5.4 Sink restore, failover, and sequence non-reuse (B1)
 
 The custodian must prevent backup restore/failover from reusing any acknowledged sequence for different content. Preserve sequence allocator/high-water and accepted idempotency/receipt index in a recovery domain independent of the restorable event-store image. Before serving writes after restore/failover, reconcile recovered stream against independently retained maximum acknowledged sequence/hash and receipt history. If behind or conflicting, quarantine read-only; do not accept appends, reset sequence or mint replacement history.
@@ -442,6 +455,19 @@ The custodian signs a deterministic, versioned status index bound to exact lifec
 **Custodian compromise residual:** a fully compromised custodian—not merely a stolen signing key—could fabricate forward lifecycle events, barriers, snapshots, status indexes, issue receipts and witness records. Monotonic pins detect regression but do not prove forward evidence truthful. The risk owner must explicitly accept this residual. Compensating controls: independently recompute event chains/status indexes in the evidence domain; stream signed receipts, manifests, barriers, checkpoint-issue receipts and witness records to immutable evidence-domain storage; alert on sequence, timing, signer, policy and cross-source divergence; keep custodian administration/keys separately controlled; rehearse recovery from evidence-domain copies. If unacceptable, split custodian signing, sequencing and retention across independently administered witnesses before production qualification.
 
 The risk owner signs acceptance for application suppression and custodian compromise where applicable, naming threats, affected event classes, compensating controls, operational consequences and review/expiry date. AI review is not risk acceptance.
+
+
+
+
+### 8.1 Signed revocation/status-index protocol and consistency (planning completion)
+
+The status index is a deterministic, signed derived view—not an independent authorization source. Its envelope must contain: schema/version; store and authority IDs; exact request/action ID and barrier nonce; lifecycle high-water sequence and hash; roster and policy versions; decision ID; subject and scope digest; decision state (active, revoked, suspended, withdrawn, expired or unknown); accepted_at and relevant expiry; index generation; issued_at and expires_at; signer key ID and algorithm; and canonical content digest. Entries must distinguish historical acceptance state from current-use state and preserve the source event IDs/sequences for each transition.
+
+**Consistency requirement:** for publication, the index must be derived from the exact verified snapshot/high-water already accepted under §5. For action enforcement, the executor obtains its action-specific barrier, then reads a signed index that covers that barrier's lifecycle sequence/hash and all accepted revocation/roster/policy events through that point. The index high-water may be later, but it must be a verified prefix extension of the barrier; forked, regressed, mismatched or unproven indexes are rejected. The read must be linearizable to the custodian barrier, or the index must be independently recomputed from the immutable chain through the barrier. A cache is allowed only when the signed index's age, high-water and request binding satisfy the approved freshness policy; caches cannot bypass the action barrier age limit.
+
+**Verification and use:** the verifier checks signature/key status, canonical digest, schema, store/authority, request/action binding, nonce, lifecycle high-water/hash, roster/policy versions, decision identity/scope, state transitions, issued/expiry times, and trusted-clock health. It recomputes current-use status from accepted events through the barrier where necessary. Unknown, conflicting, incomplete, stale, unsigned, non-reproducible or unbound status is treated as denied. The executor checks expiry at effect time and denies if revoked, suspended, withdrawn, policy/roster no longer eligible, or expired. Revocation acceptance must become visible to action barriers within the approved propagation limit (≤60 seconds); failure to prove that bound suspends affected actions. The index signature and source-event references are retained in the independent evidence domain.
+
+**Schema and qualification:** define exact field types, canonical serialization, signature algorithm, key rotation/revocation, index construction, consistency semantics and cache behavior in the separately reviewed schema package before implementation. Tests must include conflicting status transitions, stale cache, a revocation accepted just before/after barrier, index fork/rollback, roster/policy changes, expiry during queueing, missing source events, index signature compromise, and custodian/index disagreement. The index cannot authorize an action on its own.
 
 
 ## 9. IAM, key trust, rotation, compromise, and recovery (B4, B5)
@@ -647,6 +673,20 @@ Mocks may establish logic but do not qualify real storage immutability, IAM isol
 82. **Custodian evidence copy:** evidence-domain copies of signed receipts, manifests, barriers, checkpoint-issue receipts and witness records are independently retained and compared to custodian outputs.
 
 
+
+
+### Trusted clock and status-index adversarial tests (planning completion)
+
+83. **Clock source independence:** one authenticated source fails or disagrees; runtime remains healthy only if remaining sources satisfy approved policy; otherwise governed operations fail closed.
+84. **Clock rollback/monotonic age:** wall clock rollback, monotonic discontinuity, restart or lost time-health state invalidates outstanding barrier; barrier age cannot be reduced or reset.
+85. **Clock uncertainty boundary:** offset/uncertainty at the approved limit is accepted only if policy explicitly allows equality; beyond the limit denies publication/action; telemetry and independent alert emitted.
+86. **Signed status-index binding:** wrong store/authority/action/nonce, lifecycle high-water/hash, roster/policy version, decision scope, signer or canonical digest is rejected.
+87. **Status-index consistency:** index must cover barrier high-water and be a verified prefix extension; stale cache, fork, rollback, missing revocation event or non-linearizable read denies action.
+88. **Revocation timing:** revocation accepted before barrier is reflected and blocks; revocation after barrier is subject to explicit propagation bound and new barrier before any subsequent effect; stale-feed uncertainty denies.
+89. **Expiry during queueing:** a decision valid at barrier but expired at effect time is denied using trusted current time.
+90. **Index recomputation:** independently computed status index differs from signed index; index is rejected, alert raised and no action occurs.
+
+
 ## 13. Acceptance criteria and sequential gates
 
 F-03-R2 remains open until all production-qualification evidence is accepted. Three sequential gates control:
@@ -713,6 +753,8 @@ PR #58 remains draft and unmerged. F-03-R1 migration rehearsal remains a separat
 | R5 — chain assignment/checkpoint issue sequence | §§7, 10, 12, 15.2 | Record-assignment table and custodian-signed external issue receipt |
 | R6 — redline/traceability accuracy | §§12, 15 | Tests 35/37 corrected; one contiguous accurate traceability table |
 | R7 — custodian trust/gate approvers | §§8, 13, 15 | Custodian-compromise risk acceptance, evidence-domain controls, gate role approvals |
+| Trusted clock and barrier-age protocol | §§5.3–5.3.1, 8, 12–13 | Authenticated independent time sources; monotonic barrier age; loss/rollback/uncertainty fail closed |
+| Signed status-index protocol and consistency | §§8.1, 12–13 | Signed action-bound index covers barrier high-water; independent verification/recomputation and revocation tests |
 
 ### 15.2 Authoritative chain and store assignment (R5)
 
