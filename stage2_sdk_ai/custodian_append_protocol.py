@@ -301,8 +301,11 @@ class CustodianAppendProtocol:
             ):
                 raise AppendProtocolError("event body store/authority mismatch")
             # Canonicalization validates bounded JSON values before fingerprinting.
-            body_bytes = schema.canonicalize(submission.body)
-            body_snapshot = schema.parse_json(body_bytes)
+            try:
+                body_bytes = schema.canonicalize(submission.body)
+                body_snapshot = schema.parse_json(body_bytes)
+            except schema.AuditSchemaError as exc:
+                raise AppendProtocolError("event body fails canonical schema validation") from exc
             fingerprint_claims = {
                 "producer_identity": principal.producer_identity,
                 "producer_key_id": principal.producer_key_id,
@@ -317,13 +320,18 @@ class CustodianAppendProtocol:
             ).hexdigest()
             prepared_bodies.append((transition, idem, body_snapshot, fingerprint))
 
-        prepared: list[_Prepared] = []
+        # Replay identity metadata must be available to the backend before it
+        # enters the serialized transaction; event envelopes are filled later.
+        prepared = [
+            _Prepared(transition, idem, fingerprint, {})
+            for transition, idem, _body, fingerprint in prepared_bodies
+        ]
 
         def build(current_events: list[dict[str, Any]], _unused: str):
             previous_hash = current_events[-1]["hash"] if current_events else ZERO_HASH
             next_seq = len(current_events) + 1
             new_events = []
-            for transition, idem, body, fingerprint in prepared_bodies:
+            for index, (transition, idem, body, fingerprint) in enumerate(prepared_bodies):
                 event = {
                     **body,
                     "seq": next_seq,
@@ -333,8 +341,11 @@ class CustodianAppendProtocol:
                     "event_time": _trusted_time(self.clock),
                 }
                 event["hash"] = schema.event_hash(event)
-                schema.validate_event(event, store_id=store_id, authority=authority)
-                prepared.append(_Prepared(transition, idem, fingerprint, event))
+                try:
+                    schema.validate_event(event, store_id=store_id, authority=authority)
+                except schema.AuditSchemaError as exc:
+                    raise AppendProtocolError("event fails canonical schema validation") from exc
+                prepared[index] = _Prepared(transition, idem, fingerprint, event)
                 new_events.append(event)
                 previous_hash = event["hash"]
                 next_seq += 1
