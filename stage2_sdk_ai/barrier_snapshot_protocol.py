@@ -143,6 +143,7 @@ class BarrierProtocol:
         authorize: Callable[[Principal, str, str, str], None],
         signer: Ed25519BarrierSigner,
         clock: Callable[[], int],
+        clock_health: Callable[[], bool],
         max_lifetime_seconds: int = MAX_BARRIER_LIFETIME_SECONDS,
     ):
         if isinstance(max_lifetime_seconds, bool) or not isinstance(max_lifetime_seconds, int):
@@ -154,6 +155,7 @@ class BarrierProtocol:
         self.authorize = authorize
         self.signer = signer
         self.clock = clock
+        self.clock_health = clock_health
         self.max_lifetime_seconds = max_lifetime_seconds
         self._lock = threading.RLock()
         self._requests: dict[str, tuple[bytes, dict[str, Any]]] = {}
@@ -187,6 +189,8 @@ class BarrierProtocol:
                 raise BarrierError("custodian returned an invalid high-water hash")
             if req.receipt_lower_bound > high:
                 raise BarrierError("barrier high-water is below receipt lower bound")
+            if self.clock_health() is not True:
+                raise BarrierError("custodian clock health is not trusted")
             issued = self.clock()
             if (
                 isinstance(issued, bool)
@@ -194,6 +198,12 @@ class BarrierProtocol:
                 or not 0 <= issued <= MAX_SAFE_INTEGER
             ):
                 raise BarrierError("trusted clock returned an invalid timestamp")
+            lifetime = (
+                min(self.max_lifetime_seconds, MAX_ACTION_BARRIER_AGE_SECONDS)
+                if req.operation == "action_execution" else self.max_lifetime_seconds
+            )
+            if issued + lifetime > MAX_SAFE_INTEGER:
+                raise BarrierError("barrier expiry exceeds safe timestamp range")
             claims = {
                 "schema_version": 1,
                 "barrier_id": str(uuid.uuid4()),
@@ -207,7 +217,7 @@ class BarrierProtocol:
                 "high_water_hash": head_hash,
                 "receipt_lower_bound": req.receipt_lower_bound,
                 "issued_at": issued,
-                "expires_at": issued + self.max_lifetime_seconds,
+                "expires_at": issued + lifetime,
                 "clock_health": "healthy",
                 "key_id": self.signer.key_id,
             }
