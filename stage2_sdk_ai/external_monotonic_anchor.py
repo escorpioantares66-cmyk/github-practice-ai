@@ -1,13 +1,15 @@
-"""External monotonic checkpoint anchor validation and advancement rules.
+"""Independent monotonic checkpoint-anchor validation.
 
-Storage/transport is deliberately abstract: production must provide a separately
-administered CAS/append-only service. This module validates anchor claims only.
+A separately administered backend must provide authenticated retrieval and
+atomic compare-and-swap persistence. This module supplies validation rules.
 """
 from __future__ import annotations
 
+import math
 from typing import Any
 
-from . import audit_checkpoint_integrity as checkpoint_integrity\nfrom .audit_checkpoint_integrity import (
+from . import audit_checkpoint_integrity as checkpoint_integrity
+from .audit_checkpoint_integrity import (
     AuditCheckpointIntegrityError,
     AuditCheckpointRollbackError,
     validate_trusted_checkpoint_floor,
@@ -22,12 +24,14 @@ FORMAT_VERSION = 1
 
 
 class MonotonicAnchorUnavailable(RuntimeError):
-    """The independent anchor could not be read; verification must fail closed."""
+    """Independent anchor cannot be retrieved; verification must fail closed."""
 
 
 def validate_anchor(anchor: Any, *, authority: str, store_id: str) -> dict[str, Any]:
     if not isinstance(anchor, dict) or set(anchor) != ANCHOR_FIELDS:
         raise AuditCheckpointIntegrityError("external monotonic anchor schema invalid")
+    timestamp = anchor.get("floor_created_at")
+    candidate_version = anchor.get("candidate_version_id")
     if (
         anchor.get("format_version") != FORMAT_VERSION
         or isinstance(anchor.get("format_version"), bool)
@@ -45,12 +49,15 @@ def validate_anchor(anchor: Any, *, authority: str, store_id: str) -> dict[str, 
         or not isinstance(anchor.get("floor_checkpoint_id"), str)
         or len(anchor["floor_checkpoint_id"]) != 32
         or any(c not in "0123456789abcdef" for c in anchor["floor_checkpoint_id"])
-        or isinstance(anchor.get("floor_created_at"), bool)
-        or not isinstance(anchor.get("floor_created_at"), (int, float))
-        or not math.isfinite(anchor["floor_created_at"])\n        or anchor["floor_created_at"] <= 0
-        or not isinstance(anchor.get("candidate_version_id"), str)
-        or not anchor["candidate_version_id"]
-        or anchor["candidate_version_id"] == "null"
+        or isinstance(timestamp, bool)
+        or not isinstance(timestamp, (int, float))
+        or not math.isfinite(timestamp)
+        or timestamp <= 0
+        or (candidate_version is not None and (
+            not isinstance(candidate_version, str)
+            or not candidate_version
+            or candidate_version == "null"
+        ))
     ):
         raise AuditCheckpointIntegrityError("external monotonic anchor fields invalid")
     return dict(anchor)
@@ -59,32 +66,30 @@ def validate_anchor(anchor: Any, *, authority: str, store_id: str) -> dict[str, 
 def validate_floor_against_anchor(
     floor: Any, anchor: Any, *, authority: str, store_id: str
 ) -> dict[str, Any]:
-    """Reject any floor replay/fork not exactly named by external anchor."""
-    trusted_floor = validate_trusted_checkpoint_floor(
+    """Reject floor replay/fork unless its identity exactly matches anchor."""
+    checked_floor = validate_trusted_checkpoint_floor(
         floor, authority=authority, store_id=store_id
     )
-    trusted_anchor = validate_anchor(anchor, authority=authority, store_id=store_id)
-    comparisons = {
-        "floor_sequence": trusted_floor["sequence"],
-        "floor_head_hash": trusted_floor["head_hash"],
-        "floor_checkpoint_id": trusted_floor["checkpoint_id"],
-        "floor_created_at": trusted_floor["created_at"],
-        "candidate_version_id": trusted_floor.get("candidate_version_id"),
+    checked_anchor = validate_anchor(anchor, authority=authority, store_id=store_id)
+    expected = {
+        "floor_sequence": checked_floor["sequence"],
+        "floor_head_hash": checked_floor["head_hash"],
+        "floor_checkpoint_id": checked_floor["checkpoint_id"],
+        "floor_created_at": checked_floor["created_at"],
+        "candidate_version_id": checked_floor.get("candidate_version_id"),
     }
-    if any(trusted_anchor[key] != value for key, value in comparisons.items()):
+    if any(checked_anchor[key] != value for key, value in expected.items()):
         raise AuditCheckpointRollbackError(
             "trusted floor does not exactly match independent monotonic anchor"
         )
-    return trusted_floor
+    return checked_floor
 
 
 def build_anchor(
     floor: dict[str, Any], *, authority: str, store_id: str, generation: int
 ) -> dict[str, Any]:
-    """Construct next anchor payload; persistence must use external atomic CAS."""
-    checked = validate_trusted_checkpoint_floor(
-        floor, authority=authority, store_id=store_id
-    )
+    """Build an anchor payload; persistence must use an external atomic CAS."""
+    checked = validate_trusted_checkpoint_floor(floor, authority=authority, store_id=store_id)
     if isinstance(generation, bool) or not isinstance(generation, int) or generation < 1:
         raise AuditCheckpointIntegrityError("anchor generation must be positive")
     return {
@@ -100,12 +105,10 @@ def build_anchor(
     }
 
 
-def validate_advancement(current: Any, proposed: Any, *, authority: str, store_id: str) -> dict[str, Any]:
-    """Enforce monotonic generations and checkpoint progression before CAS.
-
-    This is not the CAS itself. A durable provider must atomically compare the
-    current generation and replace it, rejecting concurrent/stale writers.
-    """
+def validate_advancement(
+    current: Any, proposed: Any, *, authority: str, store_id: str
+) -> dict[str, Any]:
+    """Validate advancement before a backend's atomic CAS write."""
     old = validate_anchor(current, authority=authority, store_id=store_id)
     new = validate_anchor(proposed, authority=authority, store_id=store_id)
     if new["generation"] != old["generation"] + 1:
@@ -124,3 +127,32 @@ def validate_advancement(current: Any, proposed: Any, *, authority: str, store_i
     ):
         raise AuditCheckpointRollbackError("advancing floor must have newer publication time")
     return new
+
+
+def verify_checkpoint_with_anchor(
+    candidate: Any,
+    *,
+    trusted_floor: Any,
+    external_anchor: Any,
+    authority: str,
+    store_id: str,
+    **policy: Any,
+) -> dict[str, Any]:
+    """Strict entry point: external anchor binding before existing policy.
+
+    The caller must retrieve the anchor from the independent provider. Provider
+    failure must raise MonotonicAnchorUnavailable; never use local fallback.
+    """
+    floor = validate_floor_against_anchor(
+        trusted_floor, external_anchor, authority=authority, store_id=store_id
+    )
+    result = checkpoint_integrity.verify_checkpoint_with_policy(
+        checkpoint=candidate,
+        authority=authority,
+        store_id=store_id,
+        trusted_floor=floor,
+        **policy,
+    )
+    result["external_anchor_verified"] = True
+    result["external_anchor_generation"] = external_anchor["generation"]
+    return result
