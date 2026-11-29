@@ -33,7 +33,7 @@ class DynamoDBAnchorStore:
                 raise MonotonicAnchorUnavailable(
                     "DynamoDB anchor support requires boto3"
                 ) from exc
-            region = os.getenv(REGION_ENV) or os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")
+            region = (\n                os.getenv(REGION_ENV)\n                or os.getenv("AWS_REGION")\n                or os.getenv("AWS_DEFAULT_REGION")\n            )
             client = boto3.client("dynamodb", region_name=region)
         self.client = client
 
@@ -58,7 +58,7 @@ class DynamoDBAnchorStore:
         except Exception as exc:
             raise MonotonicAnchorUnavailable("independent anchor read failed") from exc
 
-    def bootstrap(self, floor: dict[str, Any], *, authority: str, store_id: str) -> dict[str, Any]:
+    def bootstrap(\n        self, floor: dict[str, Any], *, authority: str, store_id: str\n    ) -> dict[str, Any]:
         """One-time initialization. Never overwrite an existing anchor."""
         anchor = build_anchor(floor, authority=authority, store_id=store_id, generation=1)
         import json
@@ -68,7 +68,7 @@ class DynamoDBAnchorStore:
                 Item={
                     "store_id": {"S": store_id},
                     "generation": {"N": "1"},
-                    "anchor_json": {"S": json.dumps(anchor, sort_keys=True, separators=(",", ":"))},
+                    "anchor_json": {\n                        "S": json.dumps(anchor, sort_keys=True, separators=(",", ":"))\n                    },
                 },
                 ConditionExpression="attribute_not_exists(store_id)",
             )
@@ -85,7 +85,7 @@ class DynamoDBAnchorStore:
             new_floor, authority=authority, store_id=store_id,
             generation=current["generation"] + 1,
         )
-        validated = validate_advancement(current, proposed, authority=authority, store_id=store_id)
+        validated = validate_advancement(\n            current, proposed, authority=authority, store_id=store_id\n        )
         import json
         try:
             self.client.put_item(
@@ -93,7 +93,7 @@ class DynamoDBAnchorStore:
                 Item={
                     "store_id": {"S": store_id},
                     "generation": {"N": str(validated["generation"])},
-                    "anchor_json": {"S": json.dumps(validated, sort_keys=True, separators=(",", ":"))},
+                    "anchor_json": {\n                        "S": json.dumps(validated, sort_keys=True, separators=(",", ":"))\n                    },
                 },
                 ConditionExpression="generation = :expected",
                 ExpressionAttributeValues={":expected": {"N": str(current["generation"])}},
