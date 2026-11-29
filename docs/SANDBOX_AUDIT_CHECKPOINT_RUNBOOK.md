@@ -132,11 +132,13 @@ jq --arg version "$CANDIDATE_VERSION_ID" \
    --argjson sequence "$(jq -r .sequence latest.json)" \
    --arg head_hash "$(jq -r .head_hash latest.json)" \
    --argjson created_at "$(jq -r .created_at latest.json)" \
+   --argjson candidate_legacy_entries "$(jq -r .legacy_entries latest.json)" \
    '. + {candidate_version_id:$version,
          candidate_checkpoint_id:$checkpoint_id,
          candidate_sequence:$sequence,
          candidate_head_hash:$head_hash,
-         candidate_created_at:$created_at}' \
+         candidate_created_at:$created_at,
+         candidate_legacy_entries:$candidate_legacy_entries}' \
    trusted-floor.json > trusted-floor-pinned.json
 aws s3api put-object \
   --bucket YOUR_BUCKET \
