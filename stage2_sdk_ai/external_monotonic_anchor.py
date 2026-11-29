@@ -22,7 +22,7 @@ ANCHOR_FIELDS = {
     "floor_created_at", "candidate_version_id", "candidate_sequence",
     "candidate_head_hash", "candidate_checkpoint_id", "candidate_created_at",
 }
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 
 class MonotonicAnchorUnavailable(RuntimeError):
