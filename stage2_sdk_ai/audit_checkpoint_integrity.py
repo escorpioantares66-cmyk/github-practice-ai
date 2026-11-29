@@ -373,7 +373,6 @@ def validate_trusted_checkpoint_floor(
             or not _CHECKPOINT_ID_RE.fullmatch(floor["candidate_checkpoint_id"])
             or isinstance(candidate_sequence, bool)
             or not isinstance(candidate_sequence, int)
-            or candidate_sequence < floor["sequence"]
             or not isinstance(floor["candidate_head_hash"], str)
             or not _HASH_RE.fullmatch(floor["candidate_head_hash"])
             or isinstance(candidate_legacy_entries, bool)
