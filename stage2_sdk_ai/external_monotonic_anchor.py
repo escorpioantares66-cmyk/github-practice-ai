@@ -118,8 +118,11 @@ def validate_advancement(
     if new["floor_sequence"] == old["floor_sequence"] and (
         new["floor_head_hash"] != old["floor_head_hash"]
         or new["floor_checkpoint_id"] != old["floor_checkpoint_id"]
+        or new["floor_created_at"] != old["floor_created_at"]
     ):
-        raise AuditCheckpointRollbackError("same-sequence anchor fork rejected")
+        raise AuditCheckpointRollbackError(
+            "same-sequence anchor identity or timestamp change rejected"
+        )
     if new["floor_created_at"] < old["floor_created_at"]:
         raise AuditCheckpointRollbackError("anchor timestamp cannot regress")
     if new["floor_sequence"] > old["floor_sequence"] and (
