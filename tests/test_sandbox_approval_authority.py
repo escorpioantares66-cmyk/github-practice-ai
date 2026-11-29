@@ -1637,6 +1637,25 @@ def test_sandbox_approval_fails_closed_when_independent_checkpoint_is_unavailabl
         _create(authority, scope)
 
 
+def test_sandbox_approval_fails_closed_when_external_monotonic_anchor_is_unavailable(
+    authority, scope, monkeypatch
+):
+    from stage2_sdk_ai.external_monotonic_anchor import MonotonicAnchorUnavailable
+
+    def unavailable():
+        raise MonotonicAnchorUnavailable("anchor service unavailable")
+
+    monkeypatch.setattr(
+        "stage2_sdk_ai.dynamodb_monotonic_anchor.get_configured_anchor_store",
+        unavailable,
+    )
+    with pytest.raises(
+        sandbox_approval.SandboxApprovalError,
+        match="Independent sandbox audit checkpoint verification failed",
+    ):
+        _create(authority, scope)
+
+
 def test_sandbox_approval_rejects_full_audit_rollback_behind_operator_checkpoint(
     authority, scope
 ):
