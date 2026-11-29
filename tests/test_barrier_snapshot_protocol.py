@@ -210,6 +210,9 @@ def test_signature_unknown_key_domain_and_claim_tampering_fail(barrier_env):
         (-1, 0, 0),                # future-issued evidence
         (MAX_BARRIER_AGE + 1, 0, 0),# expired
         (MAX_BARRIER_AGE, 1, 0),    # age plus uncertainty exceeds lifetime
+        (0, float("nan"), 0),        # NaN uncertainty must not bypass checks
+        (0, float("inf"), 0),        # infinite uncertainty must be rejected
+        (0, 0, float("nan")),        # NaN skew must not bypass checks
     ],
 )
 def test_freshness_skew_and_uncertainty_fail_closed(barrier_env, delta, uncertainty, skew):
