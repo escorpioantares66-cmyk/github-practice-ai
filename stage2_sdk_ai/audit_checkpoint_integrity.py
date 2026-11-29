@@ -363,7 +363,6 @@ def validate_trusted_checkpoint_floor(
         version_id = floor["candidate_version_id"]
         candidate_sequence = floor["candidate_sequence"]
         candidate_legacy_entries = floor["candidate_legacy_entries"]
-        candidate_legacy_entries = floor["candidate_legacy_entries"]
         if (
             not isinstance(version_id, str)
             or not version_id
@@ -380,17 +379,10 @@ def validate_trusted_checkpoint_floor(
             or isinstance(candidate_legacy_entries, bool)
             or not isinstance(candidate_legacy_entries, int)
             or candidate_legacy_entries < 0
-            or isinstance(candidate_legacy_entries, bool)
-            or not isinstance(candidate_legacy_entries, int)
-            or candidate_legacy_entries < 0
             or not _positive_finite_timestamp(floor["candidate_created_at"])
         ):
             raise AuditCheckpointIntegrityError(
                 "trusted checkpoint candidate pin contains invalid fields"
-            )
-        if authority == SANDBOX_AUTHORITY and candidate_legacy_entries != 0:
-            raise AuditCheckpointIntegrityError(
-                "sandbox candidate pin cannot contain legacy main-audit entries"
             )
         if authority == SANDBOX_AUTHORITY and candidate_legacy_entries != 0:
             raise AuditCheckpointIntegrityError(
