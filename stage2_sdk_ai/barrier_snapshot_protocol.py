@@ -218,6 +218,7 @@ def verify_barrier(
     clock_uncertainty_seconds: int | float,
     clock_skew_seconds: int | float = 0,
     max_clock_skew_seconds: int = MAX_CLOCK_SKEW_SECONDS,
+    max_clock_uncertainty_seconds: int = MAX_CLOCK_SKEW_SECONDS,
     max_age_seconds: int = MAX_BARRIER_LIFETIME_SECONDS,
     clock_healthy: bool = True,
     monotonic_epoch_matches: bool = True,
@@ -281,6 +282,7 @@ def verify_barrier(
             isinstance(clock_uncertainty_seconds, bool)
             or not isinstance(clock_uncertainty_seconds, (int, float))
             or clock_uncertainty_seconds < 0
+            or clock_uncertainty_seconds > max_clock_uncertainty_seconds
             or isinstance(clock_skew_seconds, bool)
             or not isinstance(clock_skew_seconds, (int, float))
             or abs(clock_skew_seconds) > max_clock_skew_seconds
