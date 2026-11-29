@@ -63,10 +63,19 @@ class DynamoDBAnchorStore:
         except Exception as exc:
             raise MonotonicAnchorUnavailable("independent anchor read failed") from exc
 
+    @staticmethod
+    def _require_candidate_pin(floor: dict[str, Any]) -> None:
+        version = floor.get("candidate_version_id")
+        if not isinstance(version, str) or not version or version == "null":
+            raise MonotonicAnchorUnavailable(
+                "anchor publication requires an exact pinned candidate S3 VersionId"
+            )
+
     def bootstrap(
         self, floor: dict[str, Any], *, authority: str, store_id: str
     ) -> dict[str, Any]:
         """One-time initialization. Never overwrite an existing anchor."""
+        self._require_candidate_pin(floor)
         anchor = build_anchor(
             floor, authority=authority, store_id=store_id, generation=1
         )
@@ -97,6 +106,7 @@ class DynamoDBAnchorStore:
         store_id: str,
     ) -> dict[str, Any]:
         """Atomic generation-conditional advance; no update if stale writer."""
+        self._require_candidate_pin(new_floor)
         proposed = build_anchor(
             new_floor,
             authority=authority,
