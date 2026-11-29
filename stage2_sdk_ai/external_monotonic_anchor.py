@@ -127,6 +127,13 @@ def _require_complete_candidate_pin(floor: Any, *, authority: str, store_id: str
         raise AuditCheckpointIntegrityError("complete candidate checkpoint pin is required")
     if checked["candidate_sequence"] < checked["sequence"]:
         raise AuditCheckpointRollbackError("candidate checkpoint cannot precede trusted floor")
+    if (
+        checked["candidate_sequence"] == checked["sequence"]
+        and checked["candidate_head_hash"] != checked["head_hash"]
+    ):
+        raise AuditCheckpointRollbackError(
+            "candidate at floor sequence must match the trusted floor head"
+        )
     return checked
 
 
@@ -275,6 +282,12 @@ def validate_advancement(
         )
     # Verify both old and new candidates against the publisher's local audit
     # authority. This prevents a metadata-only forward rebaseline/fork.
+    checkpoint_integrity.verify_checkpoint(
+        _anchor_floor_envelope(old), authority=authority, store_id=store_id
+    )
+    checkpoint_integrity.verify_checkpoint(
+        _anchor_floor_envelope(new), authority=authority, store_id=store_id
+    )
     checkpoint_integrity.verify_checkpoint(
         _anchor_candidate_envelope(old), authority=authority, store_id=store_id
     )
