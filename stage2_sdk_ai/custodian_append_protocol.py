@@ -429,7 +429,7 @@ def verify_receipt(
             or claims["seq_end"] - claims["seq_start"] + 1 != claims["event_count"]
             or not all(_ID.fullmatch(value) for value in claims["idempotency_keys"])
             or not all(_ID.fullmatch(value) for value in claims["transition_ids"])
-            or not all(_HASH.fullmatch(claims[field]) for field in ("previous_hash", "head_hash", "batch_digest"))
+            or not all(\n                _HASH.fullmatch(claims[field])\n                for field in ("previous_hash", "head_hash", "batch_digest")\n            )
             or not _ID.fullmatch(claims["receipt_id"])
             or not isinstance(claims["commit_time"], int)
             or isinstance(claims["commit_time"], bool)
@@ -453,7 +453,7 @@ def verify_receipt(
         signature = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
         key.verify(signature, schema.RECEIPT_HASH_DOMAIN + schema.canonicalize(claims))
         return True
-    except (KeyError, TypeError, ValueError, OverflowError, InvalidSignature, AppendProtocolError, schema.AuditSchemaError):
+    except (\n        KeyError,\n        TypeError,\n        ValueError,\n        OverflowError,\n        InvalidSignature,\n        AppendProtocolError,\n        schema.AuditSchemaError,\n    ):
         return False
 
 
@@ -470,7 +470,7 @@ def _validate_id(value: Any, label: str) -> str:
 
 def _trusted_time(clock: Callable[[], int]) -> int:
     value = clock()
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > schema.MAX_SAFE_INTEGER:
+    if (\n        isinstance(value, bool)\n        or not isinstance(value, int)\n        or value < 0\n        or value > schema.MAX_SAFE_INTEGER\n    ):
         raise AppendProtocolError("trusted clock returned invalid time")
     return value
 
