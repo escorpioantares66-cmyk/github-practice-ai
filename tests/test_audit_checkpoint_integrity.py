@@ -697,3 +697,34 @@ def test_sandbox_policy_rejects_rehashed_history_after_trusted_floor(sandbox_aud
             max_age_seconds=100.0,
             max_unanchored_suffix=0,
         )
+
+
+def test_valid_trusted_floor_has_no_intrinsic_rollback_freshness(monkeypatch):
+    """Schema validation alone cannot tell an old valid floor from the newest one.
+
+    This is a threat-boundary regression test: floor monotonicity must come
+    from an independent anchor, not from this manifest's self-contained fields.
+    """
+    older_floor = {
+        "authority": audit_checkpoint_integrity.SANDBOX_AUTHORITY,
+        "store_id": SANDBOX_STORE_ID,
+        "sequence": 0,
+        "head_hash": "0" * 64,
+        "legacy_entries": 0,
+        "created_at": 123.0,
+        "checkpoint_id": "1" * 32,
+        "candidate_version_id": "synthetic-old-version",
+        "candidate_checkpoint_id": "2" * 32,
+        "candidate_sequence": 0,
+        "candidate_head_hash": "0" * 64,
+        "candidate_created_at": 123.0,
+        "candidate_legacy_entries": 0,
+    }
+
+    accepted = audit_checkpoint_integrity.validate_trusted_checkpoint_floor(
+        older_floor,
+        authority=audit_checkpoint_integrity.SANDBOX_AUTHORITY,
+        store_id=SANDBOX_STORE_ID,
+    )
+    assert accepted == older_floor
+
