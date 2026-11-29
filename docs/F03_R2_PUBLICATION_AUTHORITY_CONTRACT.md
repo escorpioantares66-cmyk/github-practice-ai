@@ -758,3 +758,107 @@ The following earlier statements are superseded by this section: (a) pin advance
 
 In addition to §13, implementation planning cannot be approved until the separate audit event-schema review is accepted; the high-assurance account and operator topology is evidenced; all numeric deployment limits and clock/revocation bounds are approved; the two-person signature workflow is demonstrated; direct decision ingress and roster bootstrap are qualified; write-ahead intent and third-domain witness recovery are tested; and the named independent human security reviewer accepts the resulting design and later implementation evidence. The round-3 AI review is advisory and does not satisfy the human-review gate.
 
+
+
+## 17. Round-3 consolidated normative corrections (P1–P6)
+
+This section is normative and resolves the round-3 conditions. Where any earlier body sentence or §16 wording differs, the specific rules below control. The identified obsolete sentences are redlined in §17.7; implementers must not follow them.
+
+### 17.1 P1 — Historical validity and current-use validity
+
+Two independent evaluations are mandatory:
+
+1. **Historical acceptance validity:** determine whether a decision was valid when the custodian durably accepted it. Verify signature, exact scope, approver eligibility, delegation, roster and policy version as of immutable custodian-assigned `accepted_at`. This establishes historical validity only.
+2. **Current-use validity:** immediately before every approval-sensitive action or publication, evaluate all revocations, suspensions, withdrawals, roster/delegation and policy changes accepted by the custodian through the current request-bound barrier, and compare expiry against trusted current time. A revocation accepted after `accepted_at` but before the barrier blocks use. Historical validity never makes expired or revoked evidence usable.
+
+Historical validity applies to audit interpretation. Current-use validity applies to grants, consequential actions, publication, override, break-glass and recovery. The publication authority checks before anchor publication; the independent action enforcer checks immediately before the business effect. Both bind decision ID, exact scope, request/transition ID, policy version and barrier. Tests 35 and 37 are replaced accordingly: test historical validity separately from later revocation, expiry and current-use authorization. Clock rollback cannot resurrect evidence.
+
+The custodian signs a versioned status index bound to exact lifecycle sequence/hash and policy version. Derivation is deterministic. The authority independently recomputes it or performs reproducible, risk-owner-approved spot checks. A stale, incomplete, unsigned, non-reproducible or inconsistent index fails closed; the index is an acceleration structure, not a new trust root.
+
+### 17.2 P2 — Independent enforcement boundary and explicit residual
+
+The implementation plan must name an independent enforcement component for each approval-sensitive operation. Publication/anchor advancement is enforced by the publication authority. Consequential sandbox or external actions require a separately administered executor/sandbox host that verifies current-use decision validity immediately before the effect and cannot be bypassed by the application process. The application-side check is defense in depth, not an enforcement boundary.
+
+Where no independent enforcer exists, F-03-R2 protects audit integrity only for that operation; the application remains trusted to enforce approval. This residual must be explicitly accepted in a signed risk-owner record identifying the operation, threat, consequence, compensating controls, owner and review/expiry date before implementation planning. Otherwise move the operation behind an independent enforcer before production qualification. Missing evidence, enforcer outage, or failed verification blocks the action.
+
+### 17.3 P3 — Trust-domain and witness-chain consistency
+
+The high-assurance topology has six distinct operational domains/accounts: (1) application workloads; (2) publication authority plus anchor, pin and publication-evidence stores; (3) audit custodian; (4) approval governance; (5) checkpoint/floor evidence; and (6) independent evidence/alerting. The organization management/root plane is a seventh implicit trust root, has no routine workloads and cannot alone satisfy quorum. Approval governance, checkpoint evidence and alerting remain separate domains with distinct operator groups and role trust.
+
+The publication authority's pin and publication-evidence stores reside in its own account. The custodian maintains two separate append-only chains: the lifecycle audit chain and the publication-witness chain. The witness chain has its own sequence, hash, retention, signing key and recovery high-water. Intent, completion, abandon, bootstrap and recovery witnesses do not increment lifecycle sequence, satisfy lifecycle receipt barriers, or inflate the unanchored lifecycle suffix. The authority submits narrowly scoped witness digests but has no permission to write either chain; the custodian validates, appends and signs.
+
+| Identity | Domain | Credential | Allowed authority | Prohibited authority |
+|---|---|---|---|---|
+| Application workload | Application | Producer credential | Authorized lifecycle append and publication request | Anchor/floor write, approval decision, trust administration |
+| Publication authority | Authority | Authority workload identity | Evidence verification, scoped conditional anchor write, own pin/evidence stores, witness request | Lifecycle/witness chain mutation, approver/custodian administration |
+| Audit custodian | Custodian | Receipt/manifest/barrier/witness keys | Sequence lifecycle events, sign receipts/snapshots, append witness chain | Anchor write, approval governance |
+| Approver / approval service | Approval governance | Hardware-backed decision/roster key | Exact-scope decision and roster signatures | Anchor write, audit mutation, self-authorization |
+| Checkpoint signer / floor publisher | Checkpoint/evidence | Checkpoint/floor key | Scoped checkpoint/floor signatures | Anchor write, audit mutation, roster changes |
+| Quorum Enforcement Service (QES) | Approval governance | Non-exportable change-executor credential | Verify quorum and apply exact approved change digest | Approver signing, unilateral roster/policy change |
+| Evidence collector | Evidence/alerting | Ingestion identity | Receive immutable evidence and alerts | Mutate source systems or authorize publication |
+
+The QES is the only component permitted to apply cross-domain IAM, role-trust, retention or recovery changes subject to the two-person rule. It verifies two distinct eligible human signatures over the exact canonical change digest, policy/roster version, target, expiry and nonce, then applies only that digest using credentials neither approver holds. It emits a signed result to the custodian witness chain and independent alerting. If compromised or unavailable, governed changes stop; no approver or administrator may apply them directly.
+
+### 17.4 P4 — Single open intent and witnessed abandon
+
+At most one unresolved intent may exist per store. Every authority instance must reconcile it before creating another. If recovery finds the expected prior anchor, retry only the identical payload after obtaining a fresh barrier/snapshot and revalidating current revocation, roster, candidate, floor and policy. If revalidation fails, create a signed abandon/supersede disposition binding intent ID, reason, prior/proposed digests and current evidence position. It requires the same two-domain approval as other recovery actions and a custodian witness; it never deletes or rewrites the original intent. A replacement uses a new request ID and is permitted only after the abandon witness. A second authority or restarted authority follows the same rule.
+
+### 17.5 M1–M7 and L1–L6 — Implementation-safety definitions
+
+- **Quorum enforcement (M1):** QES resides in approval governance and applies only the exact jointly signed change. If QES is compromised, quarantine its identity and halt governed changes pending independent recovery. If unavailable, queue changes; no direct approver execution.
+- **Barrier lifetime (M2):** the barrier is single-use, nonce-bound, and expires no later than five minutes after issuance. The maximum barrier-to-CAS interval is the lesser of remaining barrier lifetime and the risk-owner-approved deployment limit. Every retry or revalidation obtains a fresh barrier and on-demand snapshot.
+- **Candidate ordering (M3):** custodian assigns a signed monotonic checkpoint-issue sequence per store, distinct from lifecycle and witness sequences. At the highest checkpoint sequence, multiple S3 versions with identical canonical content digest and checkpoint identity are duplicate representations; select the earliest immutable VersionId under a documented byte-order rule and record all duplicates. Different content, identity or checkpoint hash at that sequence is a fork. The lexicographic tie-break applies only to identical-content duplicates. Only objects outside the configured account/store/prefix namespace may be excluded before candidacy; every invalid in-scope candidate blocks publication until witnessed quarantine.
+- **Quarantine/floor (M4):** quarantine requires a signed disposition approved by the risk owner and two people from distinct governance/evidence domains, binding exact VersionId, digest, reason, evidence and expiry. Floor progression is PROPOSED → EVIDENCE_ACCEPTED → PUBLISHED → ANCHOR_CONFIRMED. Only the floor publisher advances it. Between anchor CAS and floor confirmation, only the exact witnessed intent permits the known in-flight mismatch; no later publication starts until confirmation or witnessed recovery.
+- **Status index (M5):** custodian signs a deterministically derived index bound to exact chain sequence/hash and policy version; authority recomputes or reproducibly spot-checks it.
+- **Compromise time (M6):** earliest plausible compromise time is determined by the independent incident commander and accountable risk owner, recorded with evidence and custodian witness. Evidence accepted after the authority's last pinned snapshot but before that compromise time is not grandfathered; quarantine and independently reissue it.
+- **Existing approvals (M7):** pre-custodian approvals have no independent receipt and are invalid for new approval-sensitive use after cutover. Require fresh direct-ingress approval. A genesis attestation may describe legacy history but cannot convert old approvals into current authorization. The v3 legacy-entry count remains computed only from the v3-defined legacy source; an untrusted archive count/digest is metadata and cannot replace verified custodian event counts.
+- **Store registry (L1):** custodian maintains an append-only active/retired store-ID registry and prevents reuse. Retirement invalidates outstanding approvals for new use; they must be reissued against a new store.
+- **Bootstrap pin (L2):** first bootstrap may create the initial pin only after signed genesis and all initial evidence verify, within the same witnessed create-only bootstrap and before anchor creation. A missing pin on an existing store fails closed.
+- **Revocation availability (L3):** five-minute barrier, five-second clock skew, sixty-second revocation propagation, 100-event batch and 1,024-byte reason are upper bounds; the risk owner may tighten them. Revocation-feed freshness is approved separately from the 99.9% availability objective. If revocation state exceeds its freshness bound, affected actions suspend even if availability SLO is met.
+- **Timestamp representation (L4):** persisted event timestamps are non-negative integer seconds since the Unix epoch. Sub-second inputs use a specified floor-to-second conversion; legacy ISO/floating-point values require a versioned conversion rule and test vectors.
+- **Linear chain proof (L5):** incremental verification checks every event after the exact pinned sequence/hash through the current high-water. No Merkle proof is implied. For a checkpoint below the pin, retain its accepted sequence hash or verify the chain path from genesis.
+- **S3 enumeration (L6):** candidate listing is bounded by risk-owner-approved maximum pages, versions, bytes and elapsed time. Delete markers are never valid candidates; an unexpected marker at an authoritative key blocks selection. In-scope malformed or invalid candidates cannot be silently skipped.
+
+### 17.6 P5 — Achievable sequential acceptance gates
+
+The gates are sequential and distinct:
+
+1. **Planning approval:** accept the separate audit event-schema review; approve the six-domain topology, identity matrix and per-operation enforcement map; approve numeric limits, trusted clock, revocation freshness and availability consequences. No implementation evidence is required.
+2. **Implementation start:** close P1–P6 in the contract; approve the historical/current validity split, independent enforcement or explicit application-trust residual, separate witness chain, one-open-intent recovery and conflict-free normative text. This authorizes implementation work only; it does not authorize AWS provisioning, IAM changes, deployment or production migration.
+3. **Production qualification:** demonstrate implementation and adversarial tests, direct decision ingress, QES, independent action enforcement, write-ahead recovery, store registry, candidate/floor state machines, key lifecycle, restore drills, actual account/IAM boundaries, retention and revocation freshness. A named independent human security reviewer must accept implementation evidence, and the risk owner must sign residual-risk decisions. AI review is advisory and cannot satisfy human review.
+
+### 17.7 P6 — Explicit redline of superseded body text
+
+The following earlier body statements are deleted and replaced; they must not be implemented:
+
+- §7.2 step 14's post-publication pin advancement is replaced by §5.2 snapshot-pin acceptance before the publication decision and write-ahead intent/witness before anchor CAS.
+- Any non-request-bound receipt/barrier in §5.3 is replaced by the single-use nonce-bound barrier in §16.6 and current-use checks in §17.1.
+- Any implication that periodic snapshots satisfy a per-request barrier is deleted; the request requires an on-demand snapshot after its barrier.
+- Any new epoch/namespace under the same store ID in §5.4 is deleted; unrecoverable continuity loss requires retirement and a never-before-used store ID.
+- The §7.1 untrusted staging/bundle lookup hint is deleted; caller-supplied bundle or candidate references are rejected.
+- §9.2 signer-claimed signing-time validity is replaced by historical acceptance validity and current-use validity in §§17.1 and 17.5.
+- Any implication that the authority writes lifecycle audit history is deleted; authority witnesses are submitted to a separate custodian witness chain and the custodian remains its sole writer.
+- Any suffix calculation using the persisted pin or monotonic accepted high-water is deleted; suffix uses the current verified snapshot high-water minus checkpoint sequence.
+- Any reliance on local application audit history as custodian genesis is deleted; the custodian starts with its own signed genesis event and any legacy archive remains untrusted.
+
+### 17.8 Required additional adversarial tests
+
+59. Historical/current validity: a decision valid at accepted_at but revoked before the current barrier is unusable; historical record remains valid; expiry cannot be reversed by clock rollback.
+60. Independent enforcement: compromised application cannot execute a consequential action without executor/sandbox-host verification; operations without an enforcer require signed application-trust risk acceptance.
+61. Witness isolation: witness events do not change lifecycle sequence, receipt barrier or suffix; authority cannot mutate either custodian chain.
+62. Single open intent: concurrent/restarted authorities cannot create a second intent; pending intent is reconciled first.
+63. Witnessed abandon: failed revalidation requires two-domain-approved custodian-witnessed abandon before replacement; original intent remains immutable.
+64. Barrier retry: expired barrier blocks CAS; every retry/revalidation obtains a fresh nonce, barrier and on-demand snapshot.
+65. Candidate semantics: identical-content versions resolve deterministically; same-sequence different content forks; invalid newest blocks; only out-of-scope objects may be excluded.
+66. Quarantine/floor: unilateral quarantine is rejected; floor state transitions are enforced; only exact witnessed in-flight intent permits temporary floor/anchor divergence.
+67. Status index: signed-but-false, stale, unsigned or non-reproducible index is rejected by authority recomputation.
+68. Compromise-time decision: compromise time requires incident commander/risk-owner decision and witness; post-pin evidence requires reissue.
+69. Legacy cutover: pre-custodian approval cannot authorize post-cutover action without fresh direct-ingress evidence; archive metadata cannot alter v3 legacy count.
+70. Store registry: reused IDs are rejected; retirement invalidates outstanding approvals; new store requires signed cross-reference.
+71. Bootstrap pin: initial pin only with verified genesis/create-only bootstrap; missing pin on existing store fails closed.
+72. Revocation availability: stale revocation feed suspends affected actions even when monthly availability target is met; tighter limits are enforced.
+73. Timestamp conversion: Unix-second representation and legacy conversion match vectors; ambiguous, fractional or overflow values reject.
+74. Linear-chain verification: every post-pin event is checked; below-pin checkpoint uses retained sequence hash or genesis path, never an implied Merkle proof.
+75. S3 bounds: excess pages/versions/bytes/time fail closed; delete markers and invalid in-scope candidates are not ignored.
+76. QES isolation: approvers do not hold change credentials; QES applies only jointly signed digest; compromise/unavailability halts changes.
+
