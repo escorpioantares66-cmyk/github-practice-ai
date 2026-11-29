@@ -80,6 +80,13 @@ Implemented on branch `f03-anchor-advancement-hardening`, draft/working PR #58:
 
 ## Verification status of this remediation
 
-The CI trigger gap was that both workflows filtered `pull_request.branches` to `main`, while PR #58 targets `security/approval-f01-f02-remediation`. Both workflow filters now include that remediation base branch. The Linux two-UID checkpoint proof has passed on the PR branch. The hardened CI matrix is running after fixture updates for the complete v3 candidate pin; its final result must be checked against the exact latest head SHA.
+The CI trigger gap was that both workflows filtered `pull_request.branches` to `main`, while PR #58 targets `security/approval-f01-f02-remediation`. Both workflow filters now include that remediation base branch.
 
-No local Python execution was available in this session. Real S3/DynamoDB qualification remains separate and blocked; no AWS resources or permissions were changed.
+GitHub Actions run **683** passed against exact head `6dc8beb36b47042f4589cecfb29e4a4ff60f918a`:
+- Python 3.11, 3.12, 3.13 and 3.14: **518 passed, 2 skipped** in each full-suite run.
+- Focused approval recovery tests: **138 passed** in each build matrix job.
+- Ruff strict, dependency audit, coverage gate (80% minimum), wheel/sdist build, CLI checks and read-only storage audit all passed.
+- SDK transport compatibility on Python 3.13, 3.14 and 3.15 passed.
+- Linux two-UID checkpoint proof run **201** passed.
+
+This is software-level CI evidence only. No local Python execution was performed in this session. Real S3/DynamoDB qualification remains separate and blocked; no AWS resources or permissions were changed.
