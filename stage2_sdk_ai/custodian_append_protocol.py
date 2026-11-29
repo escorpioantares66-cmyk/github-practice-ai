@@ -5,13 +5,15 @@ production durable store.
 """
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
 import re
 import threading
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Optional
 
 from . import publication_audit_schema as schema
 
@@ -367,7 +369,6 @@ def verify_receipt(
     expected_authority: Optional[str] = None,
 ) -> bool:
     """Verify receipt envelope, exact claims, trusted signer and signature."""
-    import base64
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
