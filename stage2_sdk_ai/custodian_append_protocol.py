@@ -163,6 +163,16 @@ class InMemoryCustodianStore:
                 first = receipts[0]
                 if any(receipt != first for receipt in receipts):
                     raise IdempotencyConflict("replay keys do not belong to one original batch")
+                claims = first.get("claims") if isinstance(first, dict) else None
+                expected_keys = [item.idempotency_key for item in prepared]
+                expected_transitions = [item.transition_id for item in prepared]
+                if (
+                    not isinstance(claims, dict)
+                    or claims.get("event_count") != len(prepared)
+                    or claims.get("idempotency_keys") != expected_keys
+                    or claims.get("transition_ids") != expected_transitions
+                ):
+                    raise IdempotencyConflict("replay does not match the original complete batch")
                 return copy.deepcopy(first)
 
             events, receipt = receipt_factory(
@@ -295,6 +305,7 @@ class CustodianAppendProtocol:
             body_snapshot = schema.parse_json(body_bytes)
             fingerprint_claims = {
                 "producer_identity": principal.producer_identity,
+                "producer_key_id": principal.producer_key_id,
                 "store_id": store_id,
                 "authority": authority,
                 "transition_id": transition,
