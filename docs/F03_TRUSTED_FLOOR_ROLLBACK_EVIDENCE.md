@@ -54,3 +54,13 @@ Added:
 - Backend tests for strong read, bootstrap cannot overwrite, conditional advancement and stale writer rejection.
 
 **Qualification still pending:** these latest integration changes have not yet been tested by CI. The table is not provisioned, and separate AWS-account separation, cross-account IAM, publisher credentials, CloudTrail monitoring and actual runtime qualification have not been verified. The S3 and anchor cutover is a non-transactional two-store operation; route pause/drain is required during bootstrap/advancement.
+
+
+## CI for backend/runtime integration commit
+
+Latest PR head: `28ff36f2dbb022776c48f12c311c68922f28dafc`.
+Actions run `46211386936` was created for this exact head. At evidence refresh,
+the 7 build/SDK jobs were queued and the Linux two-UID proof was running or
+completed separately; **the new backend/runtime tests have not yet produced
+a completed CI result**. Do not extrapolate the earlier 500-pass CI to these
+new changes.
