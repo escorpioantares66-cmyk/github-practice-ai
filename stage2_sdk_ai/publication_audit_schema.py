@@ -162,14 +162,25 @@ def canonicalize(value: Any) -> bytes:
             "\r": b'\\r',
             "\t": b'\\t',
         }
+        buffer = bytearray()
+
+        def flush() -> None:
+            if buffer:
+                write(bytes(buffer))
+                buffer.clear()
+
         for char in value:
             escaped = escapes.get(char)
             if escaped is not None:
-                write(escaped)
+                fragment = escaped
             elif ord(char) < 0x20:
-                write(f"\\\\u{ord(char):04x}".encode("ascii"))
+                fragment = f"\\u{ord(char):04x}".encode("ascii")
             else:
-                write(char.encode("utf-8", errors="strict"))
+                fragment = char.encode("utf-8", errors="strict")
+            if len(buffer) + len(fragment) > 4096:
+                flush()
+            buffer.extend(fragment)
+        flush()
         write(b'"')
 
     def emit(item: Any) -> None:
