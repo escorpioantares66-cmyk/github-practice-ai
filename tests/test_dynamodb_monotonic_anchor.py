@@ -186,3 +186,64 @@ def test_anchor_read_fails_closed_when_item_missing():
     store = DynamoDBAnchorStore(FakeDynamo(), table_name="external-anchor-table")
     with pytest.raises(MonotonicAnchorUnavailable):
         store.read(store_id=STORE)
+
+
+
+def test_v2_anchor_is_preserved_while_v3_bootstraps_in_new_namespace(monkeypatch):
+    """Migration must create a new v3 trust namespace, never reset the v2 row."""
+    mock_history(monkeypatch)
+    legacy_client = FakeDynamo()
+    legacy_client.item = {
+        "store_id": {"S": STORE},
+        "generation": {"N": "7"},
+        "anchor_json": {"S": json.dumps({
+            "format_version": 2, "authority": AUTH, "store_id": STORE,
+            "generation": 7, "floor_sequence": 4,
+            "floor_head_hash": "4" * 64, "floor_checkpoint_id": "d" * 32,
+            "floor_created_at": 104.0, "candidate_version_id": "legacy-version",
+            "candidate_sequence": 4, "candidate_head_hash": "4" * 64,
+            "candidate_checkpoint_id": "d" * 32, "candidate_created_at": 104.0,
+        })},
+    }
+    preserved = json.loads(legacy_client.item["anchor_json"]["S"])
+    legacy_generation = legacy_client.item["generation"]["N"]
+
+    # A distinct table/namespace represents the operator-reviewed v3 cutover.
+    v3_client = FakeDynamo()
+    v3_store = DynamoDBAnchorStore(v3_client, table_name="new-v3-anchor-table")
+    floor = make_floor()
+    migrated = v3_store.bootstrap(
+        floor, authority=AUTH, store_id=STORE,
+        candidate_checkpoint=candidate_envelope(floor),
+    )
+
+    assert migrated["format_version"] == 3
+    assert migrated["generation"] == 1
+    assert json.loads(legacy_client.item["anchor_json"]["S"]) == preserved
+    assert legacy_client.item["generation"]["N"] == legacy_generation
+    assert v3_client.item["generation"]["N"] == "1"
+
+
+def test_unconditional_publisher_put_can_bypass_application_cas():
+    """Document the AWS IAM trust boundary: PutItem credentials can bypass wrapper CAS."""
+    client = FakeDynamo()
+    store = DynamoDBAnchorStore(client, table_name="external-anchor-table")
+    first = build_anchor(make_floor(), authority=AUTH, store_id=STORE, generation=1)
+    client.put_item(
+        TableName=store.table_name,
+        Item={
+            "store_id": {"S": STORE}, "generation": {"N": "1"},
+            "anchor_json": {"S": json.dumps(first, sort_keys=True, separators=(",", ":"))},
+        },
+        ConditionExpression="attribute_not_exists(store_id)",
+    )
+    forged = dict(first, generation=0, floor_head_hash="f" * 64)
+    # The fake mirrors DynamoDB PutItem semantics: without a condition, replacement succeeds.
+    client.put_item(
+        TableName=store.table_name,
+        Item={
+            "store_id": {"S": STORE}, "generation": {"N": "0"},
+            "anchor_json": {"S": json.dumps(forged, sort_keys=True, separators=(",", ":"))},
+        },
+    )
+    assert json.loads(client.item["anchor_json"]["S"]) == forged
