@@ -292,12 +292,6 @@ def validate_advancement(
         _anchor_floor_envelope(new), authority=authority, store_id=store_id
     )
     checkpoint_integrity.verify_checkpoint(
-        _anchor_floor_envelope(old), authority=authority, store_id=store_id
-    )
-    checkpoint_integrity.verify_checkpoint(
-        _anchor_floor_envelope(new), authority=authority, store_id=store_id
-    )
-    checkpoint_integrity.verify_checkpoint(
         _anchor_candidate_envelope(old), authority=authority, store_id=store_id
     )
     checkpoint_integrity.verify_checkpoint(
