@@ -252,8 +252,11 @@ class CustodianAppendProtocol:
             raise AuthenticationError("producer authentication failed") from exc
         if not isinstance(principal, Principal):
             raise AuthenticationError("authenticator returned invalid principal")
-        self.authorize(principal, store_id, authority, tuple(submissions))
-        submissions = tuple(submissions)
+        try:
+            submissions = tuple(submissions)
+        except TypeError as exc:
+            raise AppendProtocolError("submissions must be an iterable batch") from exc
+        self.authorize(principal, store_id, authority, submissions)
         if not submissions or len(submissions) > self.max_batch_size:
             raise AppendProtocolError("batch size is empty or exceeds configured limit")
         if not _ID.fullmatch(store_id or "") or authority not in {"main", "sandbox"}:
@@ -285,18 +288,19 @@ class CustodianAppendProtocol:
                 raise AppendProtocolError("event body store/authority mismatch")
             # Canonicalization validates bounded JSON values before fingerprinting.
             body_bytes = schema.canonicalize(submission.body)
+            body_snapshot = schema.parse_json(body_bytes)
             fingerprint_claims = {
                 "producer_identity": principal.producer_identity,
                 "store_id": store_id,
                 "authority": authority,
                 "transition_id": transition,
                 "idempotency_key": idem,
-                "body": submission.body,
+                "body": body_snapshot,
             }
             fingerprint = hashlib.sha256(
                 schema.RECEIPT_HASH_DOMAIN + schema.canonicalize(fingerprint_claims)
             ).hexdigest()
-            prepared_bodies.append((transition, idem, dict(submission.body), fingerprint))
+            prepared_bodies.append((transition, idem, body_snapshot, fingerprint))
 
         prepared: list[_Prepared] = []
 
@@ -357,8 +361,8 @@ def verify_receipt(
     receipt: Any,
     trusted_public_keys: dict[str, Any],
     *,
-    expected_store_id: str | None = None,
-    expected_authority: str | None = None,
+    expected_store_id: Optional[str] = None,
+    expected_authority: Optional[str] = None,
 ) -> bool:
     """Verify receipt envelope, exact claims, trusted signer and signature."""
     import base64
@@ -399,6 +403,20 @@ def verify_receipt(
             or claims["schema_version"] != 1
             or claims["authority"] not in {"main", "sandbox"}
             or claims["commit_outcome"] != "durable_atomic_commit"
+            or isinstance(claims["event_count"], bool)
+            or not isinstance(claims["event_count"], int)
+            or claims["event_count"] <= 0
+            or not isinstance(claims["idempotency_keys"], list)
+            or not isinstance(claims["transition_ids"], list)
+            or not isinstance(claims["seq_start"], int)
+            or isinstance(claims["seq_start"], bool)
+            or not isinstance(claims["seq_end"], int)
+            or isinstance(claims["seq_end"], bool)
+            or claims["seq_start"] < 1
+            or claims["seq_end"] > schema.MAX_SAFE_INTEGER
+            or claims["seq_start"] > schema.MAX_SAFE_INTEGER
+            or claims["event_count"] > schema.MAX_SAFE_INTEGER
+            or claims["seq_end"] < claims["seq_start"]
             or claims["event_count"] != len(claims["idempotency_keys"])
             or claims["event_count"] != len(claims["transition_ids"])
             or claims["seq_end"] - claims["seq_start"] + 1 != claims["event_count"]
@@ -422,6 +440,8 @@ def verify_receipt(
             return False
         encoded = receipt["signature"]
         if not isinstance(encoded, str):
+            return False
+        if not re.fullmatch(r"[A-Za-z0-9_-]{86}", encoded):
             return False
         signature = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
         key.verify(signature, schema.RECEIPT_HASH_DOMAIN + schema.canonicalize(claims))
