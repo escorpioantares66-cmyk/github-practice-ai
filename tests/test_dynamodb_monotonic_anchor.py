@@ -90,6 +90,21 @@ def test_advance_uses_generation_cas_and_rejects_stale_writer():
     assert client.item["generation"]["N"] == "2"
 
 
+def test_advance_rejects_same_generation_but_tampered_anchor_payload():
+    client = FakeDynamo()
+    store = DynamoDBAnchorStore(client, table_name="external-anchor-table")
+    current = store.bootstrap(make_floor(), authority=AUTH, store_id=STORE)
+    tampered = dict(current, floor_head_hash="f" * 64)
+    client.item["anchor_json"]["S"] = json.dumps(tampered)
+    with pytest.raises(MonotonicAnchorUnavailable):
+        store.advance(
+            current,
+            make_floor(sequence=1, created=101.0, checkpoint_id="b" * 32),
+            authority=AUTH,
+            store_id=STORE,
+        )
+
+
 def test_anchor_read_fails_closed_when_item_missing():
     store = DynamoDBAnchorStore(FakeDynamo(), table_name="external-anchor-table")
     with pytest.raises(MonotonicAnchorUnavailable):
