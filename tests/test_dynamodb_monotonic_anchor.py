@@ -44,6 +44,7 @@ def make_floor(sequence=0, created=100.0, checkpoint_id="a" * 32):
         "legacy_entries": 0,
         "created_at": created,
         "checkpoint_id": checkpoint_id,
+        "candidate_version_id": "candidate-version-test",
     }
 
 
