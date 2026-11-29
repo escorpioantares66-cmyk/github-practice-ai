@@ -91,6 +91,19 @@ def _floor_candidate_envelope(floor: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _anchor_floor_envelope(anchor: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "format_version": checkpoint_integrity.CHECKPOINT_FORMAT_VERSION,
+        "authority": anchor["authority"],
+        "store_id": anchor["store_id"],
+        "sequence": anchor["floor_sequence"],
+        "head_hash": anchor["floor_head_hash"],
+        "legacy_entries": 0,
+        "created_at": anchor["floor_created_at"],
+        "checkpoint_id": anchor["floor_checkpoint_id"],
+    }
+
+
 def _anchor_candidate_envelope(anchor: dict[str, Any]) -> dict[str, Any]:
     return {
         "format_version": checkpoint_integrity.CHECKPOINT_FORMAT_VERSION,
@@ -115,6 +128,46 @@ def _require_complete_candidate_pin(floor: Any, *, authority: str, store_id: str
     if checked["candidate_sequence"] < checked["sequence"]:
         raise AuditCheckpointRollbackError("candidate checkpoint cannot precede trusted floor")
     return checked
+
+
+def verify_candidate_bundle(
+    floor: Any,
+    candidate_checkpoint: Any,
+    *,
+    authority: str,
+    store_id: str,
+) -> dict[str, Any]:
+    """Require a complete pin and verify the floor and candidate against local history."""
+    checked_floor = _require_complete_candidate_pin(
+        floor, authority=authority, store_id=store_id
+    )
+    candidate = validate_checkpoint_envelope(
+        candidate_checkpoint, authority=authority, store_id=store_id
+    )
+    expected = _floor_candidate_envelope(checked_floor)
+    if candidate != expected:
+        raise AuditCheckpointIntegrityError(
+            "candidate checkpoint does not exactly match trusted floor pin"
+        )
+    checkpoint_integrity.verify_checkpoint(
+        {key: checked_floor[key] for key in (
+            "format_version", "authority", "store_id", "sequence", "head_hash",
+            "legacy_entries", "created_at", "checkpoint_id"
+        )} if "format_version" in checked_floor else {
+            "format_version": checkpoint_integrity.CHECKPOINT_FORMAT_VERSION,
+            "authority": checked_floor["authority"],
+            "store_id": checked_floor["store_id"],
+            "sequence": checked_floor["sequence"],
+            "head_hash": checked_floor["head_hash"],
+            "legacy_entries": checked_floor["legacy_entries"],
+            "created_at": checked_floor["created_at"],
+            "checkpoint_id": checked_floor["checkpoint_id"],
+        },
+        authority=authority,
+        store_id=store_id,
+    )
+    checkpoint_integrity.verify_checkpoint(candidate, authority=authority, store_id=store_id)
+    return candidate
 
 
 def validate_floor_against_anchor(
