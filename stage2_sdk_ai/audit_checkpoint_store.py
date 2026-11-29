@@ -213,10 +213,7 @@ def verify_sandbox_audit_log_from_s3(
         # Read the independent monotonic anchor on every verification, with a
         # strongly consistent read from the separately governed DynamoDB table.
         from .dynamodb_monotonic_anchor import get_configured_anchor_store
-        from .external_monotonic_anchor import (
-            MonotonicAnchorUnavailable,
-            validate_floor_against_anchor,
-        )
+        from .external_monotonic_anchor import validate_floor_against_anchor
         anchor_store = get_configured_anchor_store()
         external_anchor = anchor_store.read(store_id=trusted_store_id)
         floor = validate_floor_against_anchor(
