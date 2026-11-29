@@ -100,6 +100,7 @@ def authority(monkeypatch, tmp_path):
         "candidate_sequence": envelope["sequence"],
         "candidate_head_hash": envelope["head_hash"],
         "candidate_created_at": envelope["created_at"],
+        "candidate_legacy_entries": envelope["legacy_entries"],
     })
 
     class FakeS3:
@@ -1677,6 +1678,7 @@ def test_sandbox_approval_rejects_full_audit_rollback_behind_operator_checkpoint
         "candidate_sequence": checkpoint["sequence"],
         "candidate_head_hash": checkpoint["head_hash"],
         "candidate_created_at": checkpoint["created_at"],
+        "candidate_legacy_entries": checkpoint["legacy_entries"],
     })
     candidate_payload = json.dumps(checkpoint).encode("utf-8")
     fake_s3.objects[candidate_key] = candidate_payload
