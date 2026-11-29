@@ -281,3 +281,49 @@ def test_receipt_rejects_malformed_signature_encoding(custodian):
     receipt = append(service, make_submission("t1", "k1"))
     receipt["signature"] = "!"
     assert not protocol.verify_receipt(receipt, keys)
+
+
+def test_partial_or_reordered_batch_replay_is_rejected(custodian):
+    service, store, _ = custodian
+    first = make_submission("batch-A", "batch-key-A")
+    second = make_submission("batch-B", "batch-key-B")
+    original_receipt = append(service, first, second)
+    with pytest.raises(protocol.IdempotencyConflict):
+        append(service, first)
+    with pytest.raises(protocol.IdempotencyConflict):
+        append(service, second, first)
+    assert len(store.read_events(STORE, AUTHORITY)) == 2
+    assert original_receipt["claims"]["event_count"] == 2
+
+
+def test_same_producer_key_rotation_conflicts_with_exact_replay(custodian):
+    service, store, _ = custodian
+    original = make_submission("rotate-transition", "rotate-key")
+    append(service, original)
+
+    def authenticate_rotated(credential):
+        if credential == "credential-B":
+            return protocol.Principal("workload:approval-api", "producer-key-rotated")
+        return service.authenticate(credential)
+
+    service.authenticate = authenticate_rotated
+    with pytest.raises(protocol.IdempotencyConflict):
+        append(service, original, credential="credential-B")
+    assert len(store.read_events(STORE, AUTHORITY)) == 1
+
+
+def test_authorizer_enforces_store_and_event_class(custodian):
+    service, store, _ = custodian
+
+    def authorize_scoped(principal, store_id, authority, submissions):
+        if store_id != STORE or any(item.body["action"] != "approval_requested" for item in submissions):
+            raise protocol.AuthorizationError("scope or event class denied")
+
+    service.authorize = authorize_scoped
+    wrong_store = make_submission("wrong-store", "wrong-store-key", store_id="other-store")
+    with pytest.raises(protocol.AuthorizationError):
+        service.append("other-store", AUTHORITY, (wrong_store,), credential=CREDENTIAL)
+    forbidden = make_submission("forbidden", "forbidden-key", action="approval_revoked")
+    with pytest.raises(protocol.AuthorizationError):
+        append(service, forbidden)
+    assert store.read_events(STORE, AUTHORITY) == []
