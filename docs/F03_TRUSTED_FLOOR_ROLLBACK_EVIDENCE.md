@@ -42,3 +42,15 @@ This is a verifier contract and advancement validator, **not a deployed anchor s
 - Python 3.15 SDK transport checks and Linux two-UID checkpoint proof also passed.
 - These results establish test-level validation of the anchor validator, not an operationally deployed independent anchor backend.
 - Real S3 qualification: BLOCKED by AWS signup Step 3 error 880104; no AWS resource changes made.
+
+
+## Backend and runtime integration implementation
+
+Added:
+- `stage2_sdk_ai/dynamodb_monotonic_anchor.py`: DynamoDB backend with strongly consistent GetItem, one-time conditional bootstrap, and generation-conditional PutItem advancement (CAS).
+- Runtime enforcement in `audit_checkpoint_store.verify_sandbox_audit_log_from_s3`: every verification reads the configured DynamoDB anchor and requires exact binding to the S3 floor before candidate validation and checkpoint policy. Missing backend/table/row, read failure, or mismatch fails closed.
+- `infra/monotonic-anchor/dynamodb-table.yaml`: DynamoDB table template with SSE, PITR and deletion protection.
+- `docs/SANDBOX_AUDIT_CHECKPOINT_RUNBOOK.md`: separate-account deployment, read-only application access, publisher separation, bootstrap and paused advancement procedure.
+- Backend tests for strong read, bootstrap cannot overwrite, conditional advancement and stale writer rejection.
+
+**Qualification still pending:** these latest integration changes have not yet been tested by CI. The table is not provisioned, and separate AWS-account separation, cross-account IAM, publisher credentials, CloudTrail monitoring and actual runtime qualification have not been verified. The S3 and anchor cutover is a non-transactional two-store operation; route pause/drain is required during bootstrap/advancement.
