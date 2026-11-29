@@ -304,3 +304,82 @@ permissions, operator credential separation, version retention, backup and
 recovery, stable store ID, chosen age/suffix limits and the deployed API
 configuration. No production deployment or permission change is authorized
 by this runbook.
+
+
+## Independent monotonic anchor backend (runtime-enforced)
+
+The verifier now requires a monotonic anchor from DynamoDB in addition to the
+S3 candidate and trusted-floor manifest. This table must be deployed in a
+**separate AWS account** governed by a different administrator/security
+boundary from the checkpoint S3 account. Same-account DynamoDB is not accepted
+as the intended independent trust boundary.
+
+Runtime configuration:
+- `AGENT_SANDBOX_AUDIT_ANCHOR_DYNAMODB_TABLE`: exact table name.
+- `AGENT_SANDBOX_AUDIT_ANCHOR_AWS_REGION`: region (optional if normal AWS region is set).
+
+The reader uses `GetItem` with `ConsistentRead=True` for the store ID key.
+The row contains a generation number and canonical JSON anchor. The code checks
+that the JSON generation matches the DynamoDB generation attribute. Missing,
+malformed, mismatched, or unavailable anchors fail closed on every approval
+lifecycle verification. The verifier compares authority, store ID, sequence,
+head hash, checkpoint ID, timestamp, and candidate VersionId with the S3 floor.
+
+The app runtime identity in the application AWS account needs only
+`dynamodb:GetItem` on the exact table ARN through a cross-account resource
+policy and role trust setup. It must not have `PutItem`, `UpdateItem`,
+`DeleteItem`, `Scan`, `Query`, table administration or IAM permissions.
+The independent anchor publisher has separate credentials and is allowed to
+bootstrap once or advance by conditional `PutItem`; it must not be available
+to the application process. The conditional expressions are:
+- bootstrap: `attribute_not_exists(store_id)`
+- advancement: `generation = :expected`
+
+The advancement function validates generation +1 and monotonic floor
+progression before its conditional write. Concurrent/stale publisher attempts
+fail. This prevents normal stale-writer races; it does not prevent a DynamoDB
+administrator in the anchor account from rewriting/deleting data. Account
+governance, CloudTrail alerting, deletion protection, PITR, restricted break-
+glass, and independently retained recovery evidence are required to defend
+against administrator compromise. PITR is recovery support, not a monotonicity
+proof.
+
+A CloudFormation table template is provided at
+`infra/monotonic-anchor/dynamodb-table.yaml`. Review and deploy it only in
+the dedicated anchor account after AWS signup, account separation, and policy
+review. The template enables encryption, point-in-time recovery, and deletion
+protection. It does not create cross-account roles or policies.
+
+### Bootstrap sequence
+
+1. Pause approval routes and drain in-flight requests.
+2. Create and review the S3 candidate plus pinned floor exactly as described
+   in the bootstrap steps above.
+3. In the separate anchor account, use the publisher identity to initialize
+   the DynamoDB row exactly once with the reviewed pinned floor:
+   `DynamoDBAnchorStore.bootstrap(floor, authority="sandbox", store_id=...)`.
+   Do not run bootstrap on an existing row; it rejects overwrite.
+4. Confirm independent account ID, table ARN, key, generation 1 and payload
+   against a second-person review/audit record.
+5. Configure runtime table/region and cross-account read-only role; verify
+   strong read returns the exact anchor and the runtime role cannot write.
+6. Resume approval routes only after a successful read-only test. Missing or
+   mismatched anchors must remain fail-closed.
+
+### Advancement sequence
+
+1. Pause approval routes and drain operations.
+2. Verify current audit, floor, candidate pin and current DynamoDB anchor.
+3. Publish new candidate version and new S3 floor, with exact candidate
+   VersionId. Do not rebaseline after any integrity failure.
+4. Have the separate publisher read current anchor and invoke
+   `advance(current, new_floor, authority="sandbox", store_id=...)`.
+   Its DynamoDB conditional put requires the stored generation to equal the
+   expected current generation. Preserve prior anchor state through account
+   audit/recovery controls.
+5. Verify floor and anchor match exactly, then test runtime enforcement and
+   confirm stale-generation writes fail. Resume routes.
+
+The S3 floor and DynamoDB anchor are not one distributed transaction. Keep
+routes paused during advancement: an intermediate mismatch is expected to
+fail closed. Never leave a cutover half-completed or silently reset generation.
