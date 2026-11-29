@@ -25,6 +25,7 @@ def floor(sequence=3, created=100.0, head=None, checkpoint_id="a" * 32,
         "candidate_sequence": sequence if candidate_sequence is None else candidate_sequence,
         "candidate_head_hash": candidate_head or value["head_hash"],
         "candidate_created_at": created if candidate_created is None else candidate_created,
+        "candidate_legacy_entries": 0,
     })
     return value
 
@@ -36,7 +37,7 @@ def candidate_envelope(a):
         "store_id": STORE,
         "sequence": a["candidate_sequence"],
         "head_hash": a["candidate_head_hash"],
-        "legacy_entries": 0,
+        "legacy_entries": a["candidate_legacy_entries"],
         "created_at": a["candidate_created_at"],
         "checkpoint_id": a["candidate_checkpoint_id"],
     }
@@ -82,7 +83,7 @@ def test_anchor_rejects_candidate_metadata_inconsistent_with_floor():
 
 def test_expanded_candidate_anchor_schema_requires_format_v2():
     a = anchored(floor())
-    assert a["format_version"] == 2
+    assert a["format_version"] == 3
     old_schema = dict(a, format_version=1)
     with pytest.raises(checkpoint.AuditCheckpointIntegrityError):
         anchor.validate_anchor(old_schema, authority=AUTH, store_id=STORE)
