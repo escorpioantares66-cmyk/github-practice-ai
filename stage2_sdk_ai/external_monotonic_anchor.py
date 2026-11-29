@@ -156,22 +156,18 @@ def verify_candidate_bundle(
         raise AuditCheckpointIntegrityError(
             "candidate checkpoint does not exactly match trusted floor pin"
         )
+    floor_envelope = {
+        "format_version": checkpoint_integrity.CHECKPOINT_FORMAT_VERSION,
+        "authority": checked_floor["authority"],
+        "store_id": checked_floor["store_id"],
+        "sequence": checked_floor["sequence"],
+        "head_hash": checked_floor["head_hash"],
+        "legacy_entries": checked_floor["legacy_entries"],
+        "created_at": checked_floor["created_at"],
+        "checkpoint_id": checked_floor["checkpoint_id"],
+    }
     checkpoint_integrity.verify_checkpoint(
-        {key: checked_floor[key] for key in (
-            "format_version", "authority", "store_id", "sequence", "head_hash",
-            "legacy_entries", "created_at", "checkpoint_id"
-        )} if "format_version" in checked_floor else {
-            "format_version": checkpoint_integrity.CHECKPOINT_FORMAT_VERSION,
-            "authority": checked_floor["authority"],
-            "store_id": checked_floor["store_id"],
-            "sequence": checked_floor["sequence"],
-            "head_hash": checked_floor["head_hash"],
-            "legacy_entries": checked_floor["legacy_entries"],
-            "created_at": checked_floor["created_at"],
-            "checkpoint_id": checked_floor["checkpoint_id"],
-        },
-        authority=authority,
-        store_id=store_id,
+        floor_envelope, authority=authority, store_id=store_id
     )
     checkpoint_integrity.verify_checkpoint(candidate, authority=authority, store_id=store_id)
     return candidate
@@ -282,6 +278,12 @@ def validate_advancement(
         )
     # Verify both old and new candidates against the publisher's local audit
     # authority. This prevents a metadata-only forward rebaseline/fork.
+    checkpoint_integrity.verify_checkpoint(
+        _anchor_floor_envelope(old), authority=authority, store_id=store_id
+    )
+    checkpoint_integrity.verify_checkpoint(
+        _anchor_floor_envelope(new), authority=authority, store_id=store_id
+    )
     checkpoint_integrity.verify_checkpoint(
         _anchor_floor_envelope(old), authority=authority, store_id=store_id
     )
