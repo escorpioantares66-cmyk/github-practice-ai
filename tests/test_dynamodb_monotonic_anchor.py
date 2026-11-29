@@ -51,6 +51,10 @@ def make_floor(sequence=0, created=100.0, checkpoint_id="a" * 32):
         "created_at": created,
         "checkpoint_id": checkpoint_id,
         "candidate_version_id": "candidate-version-test",
+        "candidate_checkpoint_id": checkpoint_id,
+        "candidate_sequence": sequence,
+        "candidate_head_hash": "0" * 64 if sequence == 0 else "1" * 64,
+        "candidate_created_at": created,
     }
 
 
