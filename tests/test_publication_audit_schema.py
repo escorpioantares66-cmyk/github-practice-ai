@@ -4,7 +4,6 @@ This is a new, isolated schema. Existing local audit formats must remain
 backward-compatible and must not be silently migrated by this work package.
 """
 import hashlib
-import json
 
 import pytest
 
@@ -40,7 +39,7 @@ def make_event(**overrides):
 def test_canonical_json_uses_utf16_key_order_not_python_codepoint_order():
     value = {"\ue000": 4, "\U00010000": 3, "z": 2, "a": 1}
     assert schema.canonicalize(value) == (
-        '{"a":1,"z":2,"𐀀":3,"":4}'.encode("utf-8")
+        '{"a":1,"z":2,"𐀀":3,"":4}'.encode()
     )
 
 
