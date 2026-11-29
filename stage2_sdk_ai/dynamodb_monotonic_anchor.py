@@ -105,8 +105,11 @@ class DynamoDBAnchorStore:
         authority: str,
         store_id: str,
     ) -> dict[str, Any]:
-        """Atomic generation-conditional advance; no update if stale writer."""
+        """Atomic payload-and-generation CAS; stale state is rejected."""
         self._require_candidate_pin(new_floor)
+        live = self.read(store_id=store_id)
+        if live != current:
+            raise MonotonicAnchorUnavailable("publisher state is stale or mismatched")
         proposed = build_anchor(
             new_floor,
             authority=authority,
@@ -126,9 +129,12 @@ class DynamoDBAnchorStore:
                         "S": json.dumps(validated, sort_keys=True, separators=(",", ":"))
                     },
                 },
-                ConditionExpression="generation = :expected",
+                ConditionExpression="generation = :expected AND anchor_json = :current_anchor",
                 ExpressionAttributeValues={
-                    ":expected": {"N": str(current["generation"])}
+                    ":expected": {"N": str(current["generation"])},
+                    ":current_anchor": {
+                        "S": json.dumps(current, sort_keys=True, separators=(",", ":"))
+                    },
                 },
             )
         except Exception as exc:
