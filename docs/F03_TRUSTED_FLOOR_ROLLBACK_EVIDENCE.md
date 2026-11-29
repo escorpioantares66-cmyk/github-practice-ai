@@ -71,16 +71,15 @@ new changes.
 Baseline retained unchanged: `f1aa8f39792ac98bbaaa9847b40b81113c637d12`.
 
 Implemented on branch `f03-anchor-advancement-hardening`, draft/working PR #58:
-- Anchor schema format **v2** now binds candidate sequence, head hash, checkpoint ID, timestamp, and exact candidate VersionId in addition to floor fields. Existing v1 anchors are intentionally rejected; migration/re-bootstrap requires an operator-reviewed, paused route procedure.
-- Advancement rejects candidate sequence rollback and same-sequence identity/time/version forks.
-- Anchor/floor candidate metadata is checked for consistency (candidate cannot precede floor; same-sequence heads must match; candidate timestamp cannot precede floor).
-- Bootstrap and advancement require a complete candidate pin and an exact candidate checkpoint envelope matching the pin.
-- Before persistence, publisher-side verifier checks the floor and candidate checkpoint envelopes against the local audit history; advancement checks the prior and proposed floor and candidate checkpoints.
-- Bootstrap rejects missing/incomplete pins and candidate envelope mismatch before any write.
-- Tests were committed before implementation (test-first sequence) and cover candidate rollback, same-sequence fork, inconsistent metadata, missing pin, envelope mismatch, and verifier invocation.
+- Anchor schema format **v3** binds floor and candidate `legacy_entries` counts in addition to sequence, head hash, checkpoint ID, timestamp, and exact candidate VersionId. Older anchor formats are rejected; migration/re-bootstrap requires an operator-reviewed, paused route procedure.
+- Advancement rejects candidate sequence rollback and same-sequence identity/time/version/legacy-count forks.
+- Candidate metadata consistency requires the candidate not precede the floor; same-sequence head and legacy counts must match; candidate timestamp cannot precede floor.
+- Bootstrap and advancement require a complete candidate pin, including `candidate_legacy_entries`, and an exact candidate checkpoint envelope matching the pin.
+- Publisher-side verification checks floor and candidate checkpoint envelopes against local audit history before persistence.
+- Regression tests cover nonzero main-authority legacy counts and reject candidate legacy-count substitution.
 
 ## Verification status of this remediation
 
-**NOT EXECUTED / NOT YET CI-VERIFIED.** The GitHub Actions workflows in this repository trigger pull-request runs only when the PR targets `main`; PR #58 targets the remediation branch to preserve the green baseline and therefore has no Actions run. The available GitHub integration does not expose workflow-dispatch. No local repository checkout/Python test runner is available in this session.
+The CI trigger gap was that both workflows filtered `pull_request.branches` to `main`, while PR #58 targets `security/approval-f01-f02-remediation`. Both workflow filters now include that remediation base branch. The Linux two-UID checkpoint proof has passed on the PR branch. The hardened CI matrix is running after fixture updates for the complete v3 candidate pin; its final result must be checked against the exact latest head SHA.
 
-These changes are code-reviewable but are not yet evidence of passing tests. The next verification step must run the focused tests and full matrix in a CI context that targets `main` or otherwise supports manual dispatch, without merging the remediation branch or changing PR #54's baseline.
+No local Python execution was available in this session. Real S3/DynamoDB qualification remains separate and blocked; no AWS resources or permissions were changed.
