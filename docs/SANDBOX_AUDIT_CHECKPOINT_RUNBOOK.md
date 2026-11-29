@@ -426,3 +426,83 @@ must not be trusted by the publisher role. Review both identity and resource
 policies, trust relationships, account IDs, and CloudTrail data-event coverage
 before enabling the runtime. These policy examples are guidance, not deployed
 or validated IAM evidence.
+
+
+### Legacy v2 anchor migration (mandatory, non-destructive)
+
+Schema v3 intentionally rejects v2 records. There is no supported in-place
+conversion path: the bootstrap operation is create-only, and advance validates
+the current record as v3 before it can write. **Do not delete, reset, overwrite,
+or lower the generation of a v2 row to make v3 bootstrap succeed.**
+
+Use a new table (preferred) or a separately isolated new key namespace. The
+old v2 row remains preserved as historical evidence and is never used as the
+v3 runtime anchor.
+
+1. Pause all approval-sensitive routes and drain in-flight requests.
+2. Export and preserve the complete v2 DynamoDB item, its table ARN/account,
+   CloudTrail evidence, S3 floor/candidate objects and exact VersionIds.
+3. Independently reconstruct and verify the v2 floor against retained audit
+   history. Verify authority, store ID, sequence, head hash, checkpoint ID,
+   timestamp and candidate object identity. If any field or historical
+   evidence is missing, conflicting or unverifiable, stop; do not migrate.
+4. Independently create a complete v3 floor/candidate pin, including
+   candidate_legacy_entries, and verify both checkpoint envelopes against
+   the retained local history. The v3 candidate must not be inferred solely
+   from the v2 anchor payload.
+5. Have a second reviewer record the old v2 item digest, new v3 floor and
+   candidate VersionId, new table ARN/account, authority/store ID, and the
+   reason for cutover. Keep this evidence outside application-writable
+   storage.
+6. Bootstrap the new v3 table once using DynamoDBAnchorStore.bootstrap.
+   This creates generation 1 in the new namespace; it does not claim that the
+   v2 generation has been numerically carried forward. The migration record
+   must explicitly link the verified v2 state to the new v3 generation.
+7. Independently read back and verify the v3 payload, table/account identity,
+   generation 1 and exact floor/candidate binding. Verify the application
+   role is read-only and cannot reach the publisher identity.
+8. Switch runtime configuration while routes remain paused. Test fail-closed
+   behavior and exact anchor/floor agreement before resuming.
+9. Retain the v2 table/item read-only under the prior retention policy. Do not
+   destroy it as part of cutover.
+
+Rollback of the runtime configuration to v2 is not an acceptable recovery
+path after v3 is active. Recovery requires a separately reviewed decision
+that preserves both generations and establishes which state is authoritative.
+
+### Publisher authority: explicit CAS trust-boundary limitation
+
+The SDK advance method performs application-level validation and a
+conditional PutItem compare-and-swap. That protects against ordinary stale
+writers that use this method. It is **not a DynamoDB-enforced monotonicity
+boundary against a principal that holds dynamodb:PutItem**: that principal
+can call the DynamoDB API directly with an unconditional PutItem, replacing
+the row and bypassing the SDK's checks and condition expression. The SDK
+cannot constrain how a holder of those AWS credentials constructs a separate
+API request.
+
+Consequently, the publisher credential is a root-of-trust capability, not a
+routine application or broadly distributed operator credential. Before
+qualification, place it behind a separately administered publication
+boundary (for example, a narrowly scoped publication service or controlled
+operator workflow) that authenticates and authorizes each request, validates
+the complete proposed state, and is the only workload permitted to assume
+the publisher role. Do not expose publisher credentials to the application
+process, developer workstations, CI jobs, or general-purpose automation.
+Require independent approval for publisher-role assumption and changes to its
+trust/policy; alert on every anchor write and retain write evidence outside
+the anchor account's mutable control plane.
+
+The publisher role's PutItem permission still means a compromise of that
+role
+or its credential can bypass wrapper CAS. IAM policy scoping to one table
+reduces blast radius but does not make the ConditionExpression mandatory.
+The application role must remain read-only. If the threat model requires
+resistance even to a compromised publisher principal, this DynamoDB design
+alone is insufficient; use a backend whose authorization boundary enforces
+append-only/conditional advancement independently of caller-supplied request
+parameters, or require a second independent authority to attest each update.
+
+A direct unconditional write test is intentionally retained as a negative
+security-boundary demonstration. Passing SDK CAS tests must never be reported
+as proof that a publisher credential cannot bypass CAS.
