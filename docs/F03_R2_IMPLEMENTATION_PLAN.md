@@ -1,6 +1,6 @@
 # F-03-R2 Implementation Plan — Repository-Grounded
 
-**Status:** WP1 accepted after exact-head CI qualification; WP2 protocol contract and test-first reference implementation are in progress.  
+**Status:** WP1 accepted; WP2 reference implementation and adversarial tests CI-qualified and ready for acceptance. Production backend remains out of scope.  
 **Contract:** `docs/F03_R2_PUBLICATION_AUTHORITY_CONTRACT.md`, commit `9e591b3a66a3d090c8bd5866fe94ea497c42b7d1`.  
 **Baseline:** `f1aa8f39792ac98bbaaa9847b40b81113c637d12`.  
 **Working PR:** #58, branch `f03-anchor-advancement-hardening`; keep draft and unmerged.
@@ -65,3 +65,14 @@ PR #58 remains draft/unmerged. No existing audit format was migrated or modified
 - Found and corrected a replay bug during adversarial review: a retry of only one member of a previously accepted multi-event batch must not return the original batch receipt. Replay now requires the exact original ordered key/transition lists and producer credential key identity.
 - No integration with existing lifecycle writers, no production storage, no AWS/IAM, no deployment, and no migration.
 - CI qualification of the latest WP2 head is pending.
+
+
+### WP2 verification — reference implementation
+
+- Latest WP2 code/test head: `cc111af10aae9f3a72ab7a537fc249624068edc5`.
+- Hardened CI run `46240716799`: **success** at that exact SHA. Linux independent checkpoint workflow: **success** at the same SHA.
+- Full suite: **597 passed, 2 skipped**.
+- Coverage: **89% total**; append-protocol module **89%**; append-protocol tests **98%**.
+- Ruff strict, dependency vulnerability audit, focused approval recovery tests, wheel/sdist build, twine checks, `gh-ai --check`, and read-only storage/retention audit all passed.
+- Replay finding fixed: backend now receives prepared idempotency fingerprints before entering its atomic/serialized operation; exact full-batch replay is order-bound, and producer credential/key identity is included in the fingerprint.
+- WP2 exit: reference protocol tests are green; production durability, network authentication, independent key custody, external service deployment, and multi-process transaction qualification remain explicitly unqualified.
