@@ -2,7 +2,7 @@ name: ci-hardened-v1.1
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, integration/reduced-history-candidate-2026-11-29]
   pull_request:
     branches: [main, security/approval-f01-f02-remediation]
 
