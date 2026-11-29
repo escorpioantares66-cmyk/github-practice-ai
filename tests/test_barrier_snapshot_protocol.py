@@ -58,7 +58,11 @@ def barrier_env():
         return protocol.Principal("custodian-client")
 
     def authorize(principal, store_id, authority, operation):
-        if store_id != STORE or authority != AUTHORITY or operation not in {"publication", "action_execution"}:
+        if (
+            store_id != STORE
+            or authority != AUTHORITY
+            or operation not in {"publication", "action_execution"}
+        ):
             raise protocol.AuthorizationError("scope denied")
 
     service = protocol.BarrierProtocol(
@@ -283,3 +287,10 @@ def test_unhealthy_custodian_clock_prevents_issuance(barrier_env):
     service.clock_health = lambda: False
     with pytest.raises(protocol.BarrierError):
         issue(service, make_request())
+
+
+def test_request_id_reuse_with_changed_nonce_is_rejected(barrier_env):
+    service, _, _, _ = barrier_env
+    issue(service, make_request())
+    with pytest.raises(protocol.ReplayError):
+        issue(service, make_request(nonce=b"x" * 32, request_id=REQUEST))
