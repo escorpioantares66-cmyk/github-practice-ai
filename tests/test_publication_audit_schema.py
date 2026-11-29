@@ -176,9 +176,9 @@ def test_canonicalize_accepts_exact_output_limit_and_rejects_one_over(monkeypatc
 
 def test_canonicalize_stops_when_escaped_string_exceeds_budget(monkeypatch):
     # Each newline expands to two output bytes (\\n), plus JSON quotes.
-    monkeypatch.setattr(schema, "MAX_JSON_BYTES", 12)
+    monkeypatch.setattr(schema, "MAX_JSON_BYTES", 16)
     with pytest.raises(schema.AuditSchemaError, match="maximum size"):
-        schema.canonicalize({"x": "\n" * 100})
+        schema.canonicalize({"x": "\n" * 5})
 
 
 def test_canonicalize_rejects_oversized_direct_input_before_emitting(monkeypatch):
