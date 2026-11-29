@@ -90,3 +90,53 @@ GitHub Actions run **683** passed against exact head `6dc8beb36b47042f4589cecfb2
 - Linux two-UID checkpoint proof run **201** passed.
 
 This is software-level CI evidence only. No local Python execution was performed in this session. Real S3/DynamoDB qualification remains separate and blocked; no AWS resources or permissions were changed.
+
+
+## Independent review follow-up — F-03-R1 and F-03-R2
+
+Review baseline: `8cc0e4259a198963085c1f5b8e81db00dc9ebb78`.
+Remediation is limited to repository tests and documentation. No AWS resources,
+IAM policies, credentials, deployments, or production state were changed.
+
+### F-03-R1 — v2-to-v3 migration safety
+
+- Confirmed there is no supported in-place migration: v3 validation rejects
+  v2; bootstrap is create-only; advance requires a valid v3 current anchor.
+- Added a regression test preserving a legacy v2 record while bootstrapping a
+  v3 record in a distinct namespace.
+- Added a mandatory non-destructive migration procedure: pause/drain, preserve
+  old evidence, independently verify history, build a complete v3 pin, obtain
+  second-person review, bootstrap a new table/namespace at generation 1,
+  verify read-only runtime access, and retain v2 evidence.
+- No automatic v2 conversion or destructive reset was introduced.
+
+Disposition: **procedural migration path specified; operational migration
+not performed or qualified.** The test uses a synthetic DynamoDB client and
+does not prove a real AWS cutover.
+
+### F-03-R2 — publisher credential bypass of wrapper CAS
+
+- Added a negative test demonstrating that an unconditional PutItem can replace
+  the anchor despite the SDK's CAS checks. This mirrors DynamoDB PutItem
+  semantics; it is not a live AWS exploit test.
+- Documented publisher PutItem as a root-of-trust capability. SDK conditional
+  writes protect cooperating callers, not a principal that can issue direct
+  unconditional writes.
+- Required a separately administered publication boundary, restricted role
+  assumption, no publisher credentials in the app/CI/developer environment,
+  independent approval and monitoring of anchor writes.
+- Explicitly recorded that table-scoped IAM permissions do not force callers
+  to include a ConditionExpression. A compromised publisher principal remains
+  capable of bypassing wrapper CAS.
+
+Disposition: **trust-boundary limitation made explicit and operational
+controls specified; technical resistance to publisher compromise is not
+implemented.** If the threat model requires that property, replace or augment
+this backend with an independently enforced append-only/conditional authority.
+
+### Verification status
+
+The test additions were committed before the documentation remediation.
+A fresh GitHub Actions run for the resulting head is required. No test result
+is claimed here until CI reports against the exact final commit SHA. AWS
+DynamoDB/account-separation qualification remains pending.
