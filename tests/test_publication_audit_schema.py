@@ -37,7 +37,7 @@ def make_event(**overrides):
 
 
 def test_canonical_json_uses_utf16_key_order_not_python_codepoint_order():
-    value = {"\ue000": 4, "\U00010000": 3, "z": 2, "a": 1}
+    value = {"\\ue000": 4, "\\U00010000": 3, "z": 2, "a": 1}
     assert schema.canonicalize(value) == (
         '{"a":1,"z":2,"𐀀":3,"":4}'.encode()
     )
@@ -45,7 +45,7 @@ def test_canonical_json_uses_utf16_key_order_not_python_codepoint_order():
 
 def test_canonical_json_is_compact_utf8_and_stable():
     assert schema.canonicalize({"é": "雪", "a": [True, None]}) == (
-        '{"a":[true,null],"é":"雪"}'.encode("utf-8")
+        '{"a":[true,null],"é":"雪"}'.encode()
     )
 
 
@@ -63,12 +63,12 @@ def test_canonical_json_rejects_unsafe_integer(value):
 
 def test_canonical_json_rejects_non_nfc_strings():
     with pytest.raises(schema.AuditSchemaError):
-        schema.canonicalize({"value": "e\u0301"})
+        schema.canonicalize({"value": "e\\u0301"})
 
 
 def test_canonical_json_rejects_unpaired_surrogates():
     with pytest.raises(schema.AuditSchemaError):
-        schema.canonicalize({"value": "\ud800"})
+        schema.canonicalize({"value": "\\ud800"})
 
 
 def test_canonical_json_rejects_non_string_object_keys():
@@ -83,7 +83,7 @@ def test_parser_rejects_duplicate_keys():
 
 def test_parser_rejects_invalid_utf8_and_non_json_constant():
     with pytest.raises(schema.AuditSchemaError):
-        schema.parse_json(b'{"x":"\xff"}')
+        schema.parse_json(b'{"x":"\\xff"}')
     with pytest.raises(schema.AuditSchemaError):
         schema.parse_json(b'{"x":NaN}')
 
