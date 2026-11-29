@@ -1,6 +1,6 @@
 # F-03-R2 Implementation Plan — Repository-Grounded
 
-**Status:** WP1 started test-first; implementation is isolated and not yet CI-qualified.  
+**Status:** WP1 accepted after exact-head CI qualification; WP2 protocol contract and test-first reference implementation are in progress.  
 **Contract:** `docs/F03_R2_PUBLICATION_AUTHORITY_CONTRACT.md`, commit `9e591b3a66a3d090c8bd5866fe94ea497c42b7d1`.  
 **Baseline:** `f1aa8f39792ac98bbaaa9847b40b81113c637d12`.  
 **Working PR:** #58, branch `f03-anchor-advancement-hardening`; keep draft and unmerged.
@@ -53,3 +53,15 @@ This is a new publication-audit schema, not an upgrade to existing local JSONL s
 ## Safety / boundaries
 
 PR #58 remains draft/unmerged. No existing audit format was migrated or modified. No AWS resources, IAM, deployments, live data, or production state changed. No live external custodian, signatures, key custody, barriers, or anchor publication are implemented by WP1.
+
+
+## WP2 progress
+
+- Contract: `docs/WP2_CUSTODIAN_APPEND_PROTOCOL_CONTRACT.md`; test-first scope and API recorded.
+- New isolated module: `stage2_sdk_ai/custodian_append_protocol.py`.
+- New adversarial tests: `tests/test_custodian_append_protocol.py`.
+- Reference model: authentication and authorization callbacks; producer/key identity sourced from principal; caller cannot set sink-owned fields; bounded atomic batch; contiguous sequence/hash chain; producer-key-bound idempotency; exact complete-batch replay; Ed25519 signed receipt; serialized concurrent appends.
+- In-memory backend only; its receipt outcome is explicitly `atomic_commit_reference`, not a durability attestation.
+- Found and corrected a replay bug during adversarial review: a retry of only one member of a previously accepted multi-event batch must not return the original batch receipt. Replay now requires the exact original ordered key/transition lists and producer credential key identity.
+- No integration with existing lifecycle writers, no production storage, no AWS/IAM, no deployment, and no migration.
+- CI qualification of the latest WP2 head is pending.
