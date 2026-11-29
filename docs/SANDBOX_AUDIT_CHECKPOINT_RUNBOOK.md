@@ -383,3 +383,44 @@ protection. It does not create cross-account roles or policies.
 The S3 floor and DynamoDB anchor are not one distributed transaction. Keep
 routes paused during advancement: an intermediate mismatch is expected to
 fail closed. Never leave a cutover half-completed or silently reset generation.
+
+
+### IAM policy shape (reviewed before account provisioning)
+
+Application identity policy in the application account (attach to the exact
+runtime role; the table's resource policy in the anchor account must also
+permit that role):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadOnlyMonotonicAnchor",
+      "Effect": "Allow",
+      "Action": "dynamodb:GetItem",
+      "Resource": "ANCHOR_TABLE_ARN"
+    },
+    {
+      "Sid": "PreventAnchorMutationByRuntime",
+      "Effect": "Deny",
+      "Action": [
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:BatchWriteItem",
+        "dynamodb:Scan",
+        "dynamodb:Query"
+      ],
+      "Resource": "ANCHOR_TABLE_ARN"
+    }
+  ]
+}
+```
+
+Publisher identity in the anchor account receives `dynamodb:PutItem` on this
+single table only, and no table-management permissions. The application role
+must not be trusted by the publisher role. Review both identity and resource
+policies, trust relationships, account IDs, and CloudTrail data-event coverage
+before enabling the runtime. These policy examples are guidance, not deployed
+or validated IAM evidence.
