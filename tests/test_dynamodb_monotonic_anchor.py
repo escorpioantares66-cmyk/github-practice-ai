@@ -218,7 +218,7 @@ def test_v2_anchor_is_preserved_while_v3_bootstraps_in_new_namespace(monkeypatch
             floor, authority=AUTH, store_id=STORE,
             candidate_checkpoint=candidate_envelope(floor),
         )
-    with pytest.raises(MonotonicAnchorUnavailable):
+    with pytest.raises(checkpoint.AuditCheckpointIntegrityError):
         legacy_store.advance(
             preserved, floor, authority=AUTH, store_id=STORE,
             candidate_checkpoint=candidate_envelope(floor),
