@@ -160,3 +160,29 @@ def test_event_details_must_be_canonical_json_tree():
     value["hash"] = "0" * 64
     with pytest.raises(schema.AuditSchemaError):
         schema.validate_event(value, store_id="store-abc", authority="sandbox")
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [({"a": 1}, b'{"a":1}'), ({"a": 10}, b'{"a":10}')],
+)
+def test_canonicalize_accepts_exact_output_limit_and_rejects_one_over(monkeypatch, value, expected):
+    monkeypatch.setattr(schema, "MAX_JSON_BYTES", len(expected))
+    assert schema.canonicalize(value) == expected
+    monkeypatch.setattr(schema, "MAX_JSON_BYTES", len(expected) - 1)
+    with pytest.raises(schema.AuditSchemaError, match="maximum size"):
+        schema.canonicalize(value)
+
+
+def test_canonicalize_stops_when_escaped_string_exceeds_budget(monkeypatch):
+    # Each newline expands to two output bytes (\\n), plus JSON quotes.
+    monkeypatch.setattr(schema, "MAX_JSON_BYTES", 12)
+    with pytest.raises(schema.AuditSchemaError, match="maximum size"):
+        schema.canonicalize({"x": "\\n" * 100})
+
+
+def test_canonicalize_rejects_oversized_direct_input_before_emitting(monkeypatch):
+    monkeypatch.setattr(schema, "MAX_JSON_BYTES", 32)
+    oversized = "x" * 100_000
+    with pytest.raises(schema.AuditSchemaError, match="maximum size"):
+        schema.canonicalize({"payload": oversized})
