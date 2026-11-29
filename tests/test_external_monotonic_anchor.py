@@ -8,7 +8,7 @@ STORE = "sandbox-store-test"
 
 
 def floor(sequence=3, created=100.0, head=None, checkpoint_id="a" * 32):
-    return {
+    value = {
         "authority": AUTH,
         "store_id": STORE,
         "sequence": sequence,
@@ -16,6 +16,23 @@ def floor(sequence=3, created=100.0, head=None, checkpoint_id="a" * 32):
         "legacy_entries": 0,
         "created_at": created,
         "checkpoint_id": checkpoint_id,
+    }
+    value.update(candidate_pin(
+        sequence, created, head or (str(sequence % 10) * 64), checkpoint_id
+    ))
+    return value
+
+
+def candidate_envelope(a):
+    return {
+        "format_version": checkpoint.CHECKPOINT_FORMAT_VERSION,
+        "authority": AUTH,
+        "store_id": STORE,
+        "sequence": a["candidate_sequence"],
+        "head_hash": a["candidate_head_hash"],
+        "legacy_entries": 0,
+        "created_at": a["candidate_created_at"],
+        "checkpoint_id": a["candidate_checkpoint_id"],
     }
 
 
@@ -51,7 +68,7 @@ def test_anchor_rejects_missing_or_malformed_external_state():
         )
 
 
-def test_anchor_generation_must_advance_exactly_one():
+def test_anchor_generation_must_advance_exactly_one(monkeypatch):
     current = anchored(floor())
     proposed = anchor.build_anchor(
         floor(sequence=4, created=101.0, checkpoint_id="c" * 32),
@@ -68,7 +85,7 @@ def test_anchor_generation_must_advance_exactly_one():
             )
 
 
-def test_anchor_advancement_rejects_sequence_rollback_and_same_sequence_fork():
+def test_anchor_advancement_rejects_sequence_rollback_and_same_sequence_fork(monkeypatch):
     current = anchored(floor())
     rollback = anchor.build_anchor(
         floor(sequence=2, created=101.0, checkpoint_id="c" * 32),
@@ -85,7 +102,7 @@ def test_anchor_advancement_rejects_sequence_rollback_and_same_sequence_fork():
             )
 
 
-def test_anchor_advance_rejects_timestamp_regression():
+def test_anchor_advance_rejects_timestamp_regression(monkeypatch):
     current = anchored(floor(created=100.0))
     proposed = anchor.build_anchor(
         floor(sequence=4, created=99.0, checkpoint_id="c" * 32),
@@ -97,7 +114,7 @@ def test_anchor_advance_rejects_timestamp_regression():
         )
 
 
-def test_same_sequence_anchor_cannot_refresh_checkpoint_timestamp():
+def test_same_sequence_anchor_cannot_refresh_checkpoint_timestamp(monkeypatch):
     current = anchored(floor(created=100.0))
     proposed = anchor.build_anchor(
         floor(sequence=3, created=101.0, head="3" * 64, checkpoint_id="a" * 32),
