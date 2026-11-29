@@ -36,7 +36,9 @@ Adversarial tests added in `tests/test_external_monotonic_anchor.py` cover alter
 This is a verifier contract and advancement validator, **not a deployed anchor service**. Atomic compare-and-swap persistence, append-only retention, authenticated transport, authorization separation, durability, recovery, and anti-administrator rollback must be provided by an independently administered backend. The module does not itself store state or prove that a supplied anchor is authentic/latest. Production callers must retrieve it from that backend and use the strict wrapper; no integration has yet been qualified. A storage backend that permits rollback by the same administrator is not independent enough.
 
 ## Current verification
-- New adversarial test file authored, but **not executed** in this environment. No claim that it passes.
-- Full test suite / adversarial suite: NOT RUN.
-- GitHub Actions on the new code commits: no workflow run was returned by the available integration.
+- GitHub Actions run **645** executed against commit `deed7b9438165da7e4852ceef326f9ef73732e58` (2026-11-29); all 8/8 checks succeeded.
+- Python 3.11, 3.12, 3.13, and 3.14 each ran the full suite: **500 passed, 2 skipped**. The new `tests/test_external_monotonic_anchor.py` was included and reported **50 statements, 0 missed (100% coverage)** in the coverage report.
+- Ruff strict passed in each build matrix job. Focused approval recovery tests passed: **137 passed**.
+- Python 3.15 SDK transport checks and Linux two-UID checkpoint proof also passed.
+- These results establish test-level validation of the anchor validator, not an operationally deployed independent anchor backend.
 - Real S3 qualification: BLOCKED by AWS signup Step 3 error 880104; no AWS resource changes made.
