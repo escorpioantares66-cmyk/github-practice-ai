@@ -210,6 +210,20 @@ def verify_sandbox_audit_log_from_s3(
             authority=integrity.SANDBOX_AUTHORITY,
             store_id=trusted_store_id,
         )
+        # Read the independent monotonic anchor on every verification, with a
+        # strongly consistent read from the separately governed DynamoDB table.
+        from .dynamodb_monotonic_anchor import get_configured_anchor_store
+        from .external_monotonic_anchor import (
+            MonotonicAnchorUnavailable,
+            validate_floor_against_anchor,
+        )
+        anchor_store = get_configured_anchor_store()
+        external_anchor = anchor_store.read(store_id=trusted_store_id)
+        floor = validate_floor_against_anchor(
+            floor, external_anchor,
+            authority=integrity.SANDBOX_AUTHORITY,
+            store_id=trusted_store_id,
+        )
         candidate_version_id = floor.get("candidate_version_id")
         if not isinstance(candidate_version_id, str) or not candidate_version_id:
             raise AuditCheckpointStoreError(
@@ -227,7 +241,7 @@ def verify_sandbox_audit_log_from_s3(
             candidate_raw, authority=integrity.SANDBOX_AUTHORITY,
             store_id=trusted_store_id,
         )
-        return integrity.verify_checkpoint_with_policy(
+        result = integrity.verify_checkpoint_with_policy(
             candidate,
             authority=integrity.SANDBOX_AUTHORITY,
             store_id=trusted_store_id,
@@ -238,6 +252,9 @@ def verify_sandbox_audit_log_from_s3(
             reserve_unanchored_events=reserve_unanchored_events,
             candidate_version_id=actual_version_id,
         )
+        result["external_anchor_verified"] = True
+        result["external_anchor_generation"] = external_anchor["generation"]
+        return result
     except AuditCheckpointStoreError:
         raise
     except Exception as exc:
