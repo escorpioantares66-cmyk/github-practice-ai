@@ -623,6 +623,22 @@ This revision explicitly addresses the prior review:
 | B6 — suppression and decision evidence | §§4.4, 8, 12, 13 | Single choke point; signed approval/denial/revocation evidence; signed risk-owner acceptance or independent transition service |
 | B7 — producer identity binding | §§4.1, 4.3, 5.1, 5.5, 12, 13 | Producer/store/authority included in canonical hash and signed manifest/receipt |
 
+
+| C1 — bootstrap/genesis | §§5.2, 7.3, 16.1, 17.5 | Create-only bootstrap; initial-pin exception; immutable store registry |
+| C2 — decision ingress and enforcement | §§8, 16.2, 17.1–17.2 | Direct signed decision ingress; historical/current validity; independent action enforcement |
+| C3 — write-ahead witness | §§7.2, 16.3, 17.3–17.4 | Separate witness chain; intent-before-CAS; completion/abandon recovery |
+| C4 — candidate/floor selection | §§7.1, 16.4, 17.5 | Issue sequence, duplicate-version tie, fork, quarantine quorum, floor state |
+| C5 — key lifecycle | §§9.2, 16.5, 17.5 | All key classes; witnessed compromise time; current-use revocation |
+| C6 — barrier/clock/store | §§5.3, 16.6, 17.1, 17.5 | Nonce barrier; refresh on retry; Unix seconds; new store ID |
+| C7 — schema/genesis | §§4.1, 16.7, 17.5 | Versioned canonical schema, genesis and legacy archive separation |
+| P1 — historical/current validity | §§16.2, 17.1, 17.8 | accepted_at roster check separated from barrier-time revocation/expiry |
+| P2 — independent enforcement | §§8, 16.2, 16.8, 17.2, 17.8 | Named enforcer per operation or explicit risk-owner acceptance of application trust |
+| P3 — trust-boundary consistency | §§3.4, 9.1, 16.2–16.8, 17.3 | Six operational domains; separate lifecycle/witness chains; QES and identity matrix |
+| P4 — pending-intent lifecycle | §§7.2, 16.3, 17.4, 17.8 | One open intent; witnessed abandon; fresh barrier after retry |
+| P5 — gate order | §§13, 16.10, 17.6 | Planning, implementation-start and production-qualification gates |
+| P6 — superseded wording | §§5.3–5.5, 7.1–7.2, 9.2, 16.9, 17.7 | Explicit redline of every identified contradiction |
+| M1–M7 / L1–L6 | §§5, 7, 9, 12–13, 16, 17.5 | QES, barrier, candidates/floor, status index, compromise authority, cutover, registry, bootstrap, availability, timestamps, linear-chain proof, S3 bounds |
+
 Additional consistency corrections:
 - Atomic batches only; no partial per-event fallback (§4.2).
 - Reconciliation-required is explicitly fail-closed for approval-sensitive use (§§4.4, 6).
@@ -756,7 +772,7 @@ The following earlier statements are superseded by this section: (a) pin advance
 
 ### 16.10 Round-3 acceptance gates
 
-In addition to §13, implementation planning cannot be approved until the separate audit event-schema review is accepted; the high-assurance account and operator topology is evidenced; all numeric deployment limits and clock/revocation bounds are approved; the two-person signature workflow is demonstrated; direct decision ingress and roster bootstrap are qualified; write-ahead intent and third-domain witness recovery are tested; and the named independent human security reviewer accepts the resulting design and later implementation evidence. The round-3 AI review is advisory and does not satisfy the human-review gate.
+The three sequential gates in §17.6 control and replace any conflicting timing implication in §13. Planning approval requires accepted schema review, approved topology/identity matrix and enforcement map, and risk-owner-approved numeric policy; it does not require implementation demonstrations. Implementation start requires P1–P6 closure. Production qualification requires demonstrated workflows, adversarial tests, recovery/key drills, actual account/IAM boundaries, and acceptance of implementation evidence by a named independent human security reviewer. The round-3 AI review is advisory and does not satisfy the human-review gate.
 
 
 
