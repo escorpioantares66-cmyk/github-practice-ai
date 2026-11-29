@@ -5,8 +5,8 @@ production durable store.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
-import hmac
 import re
 import threading
 import uuid
@@ -119,7 +119,7 @@ class InMemoryCustodianStore:
 
     def read_events(self, store_id: str, authority: str) -> list[dict[str, Any]]:
         with self._lock:
-            return [dict(item) for item in self._events.get((store_id, authority), [])]
+            return copy.deepcopy(self._events.get((store_id, authority), []))
 
     def atomic_append(
         self,
@@ -161,7 +161,7 @@ class InMemoryCustodianStore:
                 first = receipts[0]
                 if any(receipt != first for receipt in receipts):
                     raise IdempotencyConflict("replay keys do not belong to one original batch")
-                return first
+                return copy.deepcopy(first)
 
             events, receipt = receipt_factory(
                 self._events.get((store_id, authority), []), ZERO_HASH
@@ -175,9 +175,9 @@ class InMemoryCustodianStore:
                 producer_identity,
                 prepared,
                 events,
-                receipt,
+                copy.deepcopy(receipt),
             )
-            return receipt
+            return copy.deepcopy(receipt)
 
     def commit_batch(
         self,
@@ -191,7 +191,7 @@ class InMemoryCustodianStore:
         """Atomic reference commit; can be fault-injected in tests."""
         key = (store_id, authority)
         current = self._events.get(key, [])
-        updated = current + [dict(event) for event in events]
+        updated = current + copy.deepcopy(events)
         idem_updates = {
             (store_id, producer_identity, item.idempotency_key): (
                 item.fingerprint,
@@ -256,12 +256,14 @@ class CustodianAppendProtocol:
             submissions = tuple(submissions)
         except TypeError as exc:
             raise AppendProtocolError("submissions must be an iterable batch") from exc
-        self.authorize(principal, store_id, authority, submissions)
+        if not isinstance(store_id, str) or not _ID.fullmatch(store_id):
+            raise AppendProtocolError("invalid store ID")
+        if not isinstance(authority, str) or authority not in {"main", "sandbox"}:
+            raise AppendProtocolError("invalid authority")
         if not submissions or len(submissions) > self.max_batch_size:
             raise AppendProtocolError("batch size is empty or exceeds configured limit")
-        if not _ID.fullmatch(store_id or "") or authority not in {"main", "sandbox"}:
-            raise AppendProtocolError("invalid store or authority")
         _validate_principal(principal)
+        self.authorize(principal, store_id, authority, submissions)
 
         seen_keys: set[str] = set()
         seen_transitions: set[str] = set()
@@ -401,6 +403,11 @@ def verify_receipt(
             or kid != claims["signing_key_id"]
             or kid not in trusted_public_keys
             or claims["schema_version"] != 1
+            or isinstance(claims["schema_version"], bool)
+            or not _ID.fullmatch(claims["store_id"])
+            or not _ID.fullmatch(claims["signing_key_id"])
+            or not _ID.fullmatch(claims["producer_identity"])
+            or not _ID.fullmatch(claims["producer_key_id"])
             or claims["authority"] not in {"main", "sandbox"}
             or claims["commit_outcome"] != "durable_atomic_commit"
             or isinstance(claims["event_count"], bool)
@@ -427,8 +434,8 @@ def verify_receipt(
             or not isinstance(claims["commit_time"], int)
             or isinstance(claims["commit_time"], bool)
             or claims["commit_time"] < 0
-            or not isinstance(claims["producer_identity"], str)
-            or not isinstance(claims["producer_key_id"], str)
+            or not isinstance(claims["commit_time"], int)
+            or claims["commit_time"] > schema.MAX_SAFE_INTEGER
         ):
             return False
         if expected_store_id is not None and claims["store_id"] != expected_store_id:
