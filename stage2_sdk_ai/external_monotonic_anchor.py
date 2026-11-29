@@ -59,6 +59,8 @@ def validate_anchor(anchor: Any, *, authority: str, store_id: str) -> dict[str, 
         or not isinstance(candidate_version, str)
         or not candidate_version
         or candidate_version == "null"
+        or len(candidate_version) > 1024
+        or any(ord(char) < 0x21 or ord(char) > 0x7E for char in candidate_version)
         or isinstance(anchor.get("candidate_sequence"), bool)
         or not isinstance(anchor.get("candidate_sequence"), int)
         or anchor["candidate_sequence"] < anchor["floor_sequence"]
@@ -72,6 +74,11 @@ def validate_anchor(anchor: Any, *, authority: str, store_id: str) -> dict[str, 
         or not isinstance(candidate_timestamp, (int, float))
         or not math.isfinite(candidate_timestamp)
         or candidate_timestamp <= 0
+        or candidate_timestamp < timestamp
+        or (
+            anchor["candidate_sequence"] == anchor["floor_sequence"]
+            and anchor["candidate_head_hash"] != anchor["floor_head_hash"]
+        )
     ):
         raise AuditCheckpointIntegrityError("external monotonic anchor fields invalid")
     return dict(anchor)
