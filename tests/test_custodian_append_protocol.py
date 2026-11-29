@@ -71,7 +71,9 @@ def test_first_append_genesis_sequence_and_signed_receipt(custodian):
     assert events[0]["producer_identity"] == "workload:approval-api"
     assert events[0]["producer_key_id"] == "producer-key-1"
     assert events[0]["event_time"] == 1_700_000_123
-    assert protocol.verify_receipt(\n        receipt, keys, expected_store_id=STORE, expected_authority=AUTHORITY\n    )
+    assert protocol.verify_receipt(
+        receipt, keys, expected_store_id=STORE, expected_authority=AUTHORITY
+    )
     claims = receipt["claims"]
     assert claims["seq_start"] == claims["seq_end"] == 1
     assert claims["event_count"] == 1
@@ -158,7 +160,10 @@ def test_authorization_is_required(custodian):
     assert store.read_events(STORE, AUTHORITY) == []
 
 
-@pytest.mark.parametrize(\n    "field",\n    ["producer_identity", "producer_key_id", "seq", "previous_hash", "event_time", "hash"],\n)
+@pytest.mark.parametrize(
+    "field",
+    ["producer_identity", "producer_key_id", "seq", "previous_hash", "event_time", "hash"],
+)
 def test_caller_cannot_inject_sink_owned_fields(custodian, field):
     service, store, _ = custodian
     with pytest.raises(protocol.AppendProtocolError):
