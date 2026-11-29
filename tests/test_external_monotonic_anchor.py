@@ -307,3 +307,44 @@ def test_main_authority_anchor_preserves_nonzero_legacy_history_metadata(monkeyp
         main_floor, candidate, authority=main_authority, store_id=main_store
     ) == candidate
     assert calls and all(item["legacy_entries"] == 7 for item in calls)
+
+
+def test_main_candidate_pin_rejects_legacy_metadata_substitution():
+    main_authority = checkpoint.MAIN_AUTHORITY
+    main_store = "main-store-legacy-pin"
+    trusted_floor = {
+        "authority": main_authority,
+        "store_id": main_store,
+        "sequence": 12,
+        "head_hash": "1" * 64,
+        "legacy_entries": 7,
+        "created_at": 200.0,
+        "checkpoint_id": "a" * 32,
+        "candidate_version_id": "s3-version-12",
+        "candidate_sequence": 12,
+        "candidate_head_hash": "1" * 64,
+        "candidate_checkpoint_id": "b" * 32,
+        "candidate_created_at": 201.0,
+        "candidate_legacy_entries": 7,
+    }
+    substituted = {
+        "format_version": checkpoint.CHECKPOINT_FORMAT_VERSION,
+        "authority": main_authority,
+        "store_id": main_store,
+        "sequence": 12,
+        "head_hash": "1" * 64,
+        "legacy_entries": 6,
+        "created_at": 201.0,
+        "checkpoint_id": "b" * 32,
+    }
+    with pytest.raises(checkpoint.AuditCheckpointRollbackError):
+        checkpoint.verify_checkpoint_with_policy(
+            substituted,
+            authority=main_authority,
+            store_id=main_store,
+            trusted_floor=trusted_floor,
+            now=202.0,
+            max_age_seconds=60.0,
+            max_unanchored_suffix=10,
+            candidate_version_id="s3-version-12",
+        )
