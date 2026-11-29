@@ -79,7 +79,7 @@ def test_first_append_genesis_sequence_and_signed_receipt(custodian):
     assert claims["event_count"] == 1
     assert claims["previous_hash"] == "0" * 64
     assert claims["head_hash"] == events[0]["hash"]
-    assert claims["commit_outcome"] == "durable_atomic_commit"
+    assert claims["commit_outcome"] == "atomic_commit_reference"
 
 
 def test_batch_commit_assigns_contiguous_chain_and_single_receipt(custodian):
