@@ -252,3 +252,54 @@ def test_bootstrap_requires_complete_candidate_pin():
              "legacy_entries": 0, "created_at": 100.0, "checkpoint_id": "a" * 32},
             authority=AUTH, store_id=STORE, candidate_checkpoint=None,
         )
+
+
+def test_main_authority_anchor_preserves_nonzero_legacy_history_metadata(monkeypatch):
+    main_authority = checkpoint.MAIN_AUTHORITY
+    main_store = "main-store-legacy-regression"
+    main_floor = {
+        "authority": main_authority,
+        "store_id": main_store,
+        "sequence": 12,
+        "head_hash": "1" * 64,
+        "legacy_entries": 7,
+        "created_at": 200.0,
+        "checkpoint_id": "a" * 32,
+        "candidate_version_id": "s3-version-12",
+        "candidate_sequence": 12,
+        "candidate_head_hash": "1" * 64,
+        "candidate_checkpoint_id": "b" * 32,
+        "candidate_created_at": 201.0,
+        "candidate_legacy_entries": 7,
+    }
+    candidate = {
+        "format_version": checkpoint.CHECKPOINT_FORMAT_VERSION,
+        "authority": main_authority,
+        "store_id": main_store,
+        "sequence": 12,
+        "head_hash": "1" * 64,
+        "legacy_entries": 7,
+        "created_at": 201.0,
+        "checkpoint_id": "b" * 32,
+    }
+    calls = []
+    monkeypatch.setattr(
+        checkpoint, "verify_checkpoint",
+        lambda envelope, **kwargs: calls.append(dict(envelope)) or {"valid": True},
+    )
+
+    built = anchor.build_anchor(
+        main_floor, authority=main_authority, store_id=main_store, generation=1
+    )
+    assert built["format_version"] == 3
+    assert built["floor_legacy_entries"] == 7
+    assert built["candidate_legacy_entries"] == 7
+    assert anchor.validate_anchor(
+        built, authority=main_authority, store_id=main_store
+    ) == built
+    assert anchor._anchor_floor_envelope(built)["legacy_entries"] == 7
+    assert anchor._anchor_candidate_envelope(built)["legacy_entries"] == 7
+    assert anchor.verify_candidate_bundle(
+        main_floor, candidate, authority=main_authority, store_id=main_store
+    ) == candidate
+    assert calls and all(item["legacy_entries"] == 7 for item in calls)
