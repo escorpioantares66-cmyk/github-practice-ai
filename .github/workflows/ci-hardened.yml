@@ -2,7 +2,7 @@ name: ci-hardened-v1.1
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, security/approval-f01-f02-remediation]
   pull_request:
     branches: [main]
 
