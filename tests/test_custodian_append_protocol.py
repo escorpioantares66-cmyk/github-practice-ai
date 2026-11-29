@@ -316,7 +316,7 @@ def test_authorizer_enforces_store_and_event_class(custodian):
     service, store, _ = custodian
 
     def authorize_scoped(principal, store_id, authority, submissions):
-        if store_id != STORE or any(item.body["action"] != "approval_requested" for item in submissions):
+        if store_id != STORE or any(\n            item.body["action"] != "approval_requested" for item in submissions\n        ):
             raise protocol.AuthorizationError("scope or event class denied")
 
     service.authorize = authorize_scoped
