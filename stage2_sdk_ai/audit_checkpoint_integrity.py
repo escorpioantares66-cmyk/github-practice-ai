@@ -479,6 +479,7 @@ def verify_checkpoint_with_policy(
         or candidate_sequence != floor.get("candidate_sequence")
         or envelope["head_hash"] != floor.get("candidate_head_hash")
         or envelope["created_at"] != floor.get("candidate_created_at")
+        or envelope["legacy_entries"] != floor.get("candidate_legacy_entries")
     ):
         raise AuditCheckpointRollbackError(
             "candidate checkpoint content does not match the trusted S3 version pin"
