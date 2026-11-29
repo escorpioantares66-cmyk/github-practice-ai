@@ -123,3 +123,89 @@ def test_anchor_requires_candidate_version_pin_match_when_present():
     changed = dict(f, candidate_version_id="older-version")
     with pytest.raises(checkpoint.AuditCheckpointRollbackError):
         anchor.validate_floor_against_anchor(changed, a, authority=AUTH, store_id=STORE)
+
+def candidate_pin(sequence=3, created=100.0, head=None, checkpoint_id="b" * 32, version="version-1"):
+    return {
+        "candidate_version_id": version,
+        "candidate_checkpoint_id": checkpoint_id,
+        "candidate_sequence": sequence,
+        "candidate_head_hash": head or (str(sequence % 10) * 64),
+        "candidate_created_at": created,
+    }
+
+
+def pinned_floor(sequence=3, created=100.0, head=None, checkpoint_id="a" * 32,
+                 candidate_sequence=None, candidate_created=None, candidate_head=None,
+                 candidate_checkpoint_id="b" * 32, version="version-1"):
+    f = floor(sequence, created, head, checkpoint_id)
+    f.update(candidate_pin(
+        sequence if candidate_sequence is None else candidate_sequence,
+        created if candidate_created is None else candidate_created,
+        candidate_head,
+        candidate_checkpoint_id,
+        version,
+    ))
+    return f
+
+
+def test_anchor_binds_candidate_checkpoint_identity():
+    f = pinned_floor()
+    a = anchor.build_anchor(f, authority=AUTH, store_id=STORE, generation=1)
+    assert a["candidate_sequence"] == f["candidate_sequence"]
+    assert a["candidate_head_hash"] == f["candidate_head_hash"]
+    assert a["candidate_checkpoint_id"] == f["candidate_checkpoint_id"]
+    assert a["candidate_created_at"] == f["candidate_created_at"]
+    assert a["candidate_version_id"] == f["candidate_version_id"]
+
+
+def test_advancement_rejects_candidate_sequence_regression(monkeypatch):
+    current_floor = pinned_floor(candidate_sequence=5, candidate_created=101.0,
+                                 candidate_checkpoint_id="c" * 32)
+    current = anchor.build_anchor(current_floor, authority=AUTH, store_id=STORE, generation=1)
+    regressed_floor = pinned_floor(sequence=3, created=102.0, candidate_sequence=4,
+                                   candidate_created=102.0, candidate_checkpoint_id="d" * 32,
+                                   version="version-2")
+    proposed = anchor.build_anchor(regressed_floor, authority=AUTH, store_id=STORE, generation=2)
+    with pytest.raises(checkpoint.AuditCheckpointRollbackError):
+        anchor.validate_advancement(current, proposed, authority=AUTH, store_id=STORE)
+
+
+def test_advancement_rejects_candidate_fork_at_same_sequence():
+    current = anchor.build_anchor(
+        pinned_floor(candidate_sequence=5, candidate_created=101.0, candidate_checkpoint_id="c" * 32),
+        authority=AUTH, store_id=STORE, generation=1,
+    )
+    proposed = anchor.build_anchor(
+        pinned_floor(sequence=3, created=102.0, candidate_sequence=5, candidate_created=102.0,
+                      candidate_head="f" * 64, candidate_checkpoint_id="d" * 32,
+                      version="version-2"),
+        authority=AUTH, store_id=STORE, generation=2,
+    )
+    with pytest.raises(checkpoint.AuditCheckpointRollbackError):
+        anchor.validate_advancement(current, proposed, authority=AUTH, store_id=STORE)
+
+
+def test_advancement_requires_verified_candidate_history(monkeypatch):
+    current = anchor.build_anchor(pinned_floor(), authority=AUTH, store_id=STORE, generation=1)
+    proposed_floor = pinned_floor(sequence=4, created=101.0, candidate_sequence=4,
+                                   candidate_created=101.0, candidate_checkpoint_id="c" * 32,
+                                   version="version-2")
+    proposed = anchor.build_anchor(proposed_floor, authority=AUTH, store_id=STORE, generation=2)
+    with pytest.raises(checkpoint.AuditCheckpointIntegrityError):
+        anchor.validate_advancement(
+            current, proposed, authority=AUTH, store_id=STORE,
+            candidate_checkpoint=None,
+        )
+
+
+def test_bootstrap_requires_complete_candidate_pin():
+    from stage2_sdk_ai.dynamodb_monotonic_anchor import DynamoDBAnchorStore
+    from stage2_sdk_ai.external_monotonic_anchor import MonotonicAnchorUnavailable
+    class Client:
+        def put_item(self, **kwargs):
+            pytest.fail("bootstrap must reject incomplete candidate pin before persistence")
+    floor_without_pin = floor()
+    store = DynamoDBAnchorStore(Client(), table_name="anchor")
+    with pytest.raises(MonotonicAnchorUnavailable):
+        store.bootstrap(floor_without_pin, authority=AUTH, store_id=STORE,
+                        candidate_checkpoint=None)
