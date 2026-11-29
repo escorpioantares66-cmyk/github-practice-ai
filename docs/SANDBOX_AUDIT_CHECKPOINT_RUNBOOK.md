@@ -156,6 +156,26 @@ The bootstrap command assumes the operator has supplied the configured
 environment to the application process. Do not run it against an existing
 store after an integrity failure to create a replacement trust anchor.
 
+## Trusted-floor rollback threat and required mitigation
+
+The trusted-floor manifest is itself a trust anchor. The verifier validates its schema and checks the candidate against the supplied floor, but it does not have an independent monotonic reference to prove that the manifest is the newest accepted floor. If an administrator can restore an older, valid floor manifest and also restore the audit and candidate to a matching earlier state, this v1 verifier cannot distinguish that complete rollback from the earlier legitimate state. S3 versioning alone does not prevent this: a new version can become the current version, and versioning does not make the newest-version selection an independently monotonic fact.
+
+**This is a known residual limitation and an F-03 release blocker.** Do not describe the trusted floor as rollback-proof against storage/account administrators. The operational design must add an independent anti-rollback anchor outside the S3 account/storage-admin control plane—for example, a separately governed account/service with an append-only monotonic checkpoint record and conditional advancement. The verifier must compare the loaded floor against that external anchor and fail closed on a lower generation, sequence, or mismatched checkpoint identity. The anchor's update authority must be separated from S3 publication credentials, and its recovery procedure must not permit silent reset/re-baselining. A signed manifest alone is insufficient if an attacker can replay an older valid signature.
+
+### Adversarial evidence status
+
+| Threat | Result/status |
+| --- | --- |
+| Candidate substitution through mutable latest key | Existing test proves exact VersionId retrieval |
+| Candidate bytes/content mismatch against manifest pin | Existing test proves fail-closed |
+| Missing pinned candidate version | Existing test proves fail-closed |
+| Rollback to a lower candidate than the supplied floor | Verifier checks floor sequence and fails closed |
+| Restore an older valid trusted-floor manifest | **Not detectable without independent monotonic anchor** |
+| Restore floor, candidate, and local audit together | **Not detectable by this single-host v1 trust model** |
+| S3 administrator deleting/rewriting retained versions | **Not qualified; requires external retention/account controls** |
+
+The synthetic tests are logic-level evidence only. They cannot establish actual AWS IAM, S3 Versioning, Object Lock, account separation, administrator custody or deployed configuration. These must be verified in the final real-S3 qualification.
+
 ## Checkpoint advancement
 
 Checkpoint advancement is a human-controlled operation:
