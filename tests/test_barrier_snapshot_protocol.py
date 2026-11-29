@@ -58,7 +58,7 @@ def barrier_env():
         return protocol.Principal("custodian-client")
 
     def authorize(principal, store_id, authority, operation):
-        if store_id != STORE or authority != AUTHORITY or operation != "publication":
+        if store_id != STORE or authority != AUTHORITY or operation not in {"publication", "action_execution"}:
             raise protocol.AuthorizationError("scope denied")
 
     service = protocol.BarrierProtocol(
@@ -67,6 +67,7 @@ def barrier_env():
         authorize=authorize,
         signer=protocol.Ed25519BarrierSigner("barrier-key-1", private),
         clock=lambda: now[0],
+        clock_health=lambda: True,
         max_lifetime_seconds=MAX_BARRIER_AGE,
     )
     return service, store, {"barrier-key-1": public}, now
@@ -269,3 +270,16 @@ def test_clock_unhealthy_or_monotonic_epoch_mismatch_invalidates(barrier_env):
         claim, keys, expected_request=make_request(), now=now[0],
         clock_uncertainty_seconds=0, monotonic_epoch_matches=False,
     )
+
+
+def test_action_execution_barrier_lifetime_is_capped_at_sixty_seconds(barrier_env):
+    service, _, _, _ = barrier_env
+    claim = issue(service, make_request(operation="action_execution"))
+    assert claim["claims"]["expires_at"] - claim["claims"]["issued_at"] <= 60
+
+
+def test_unhealthy_custodian_clock_prevents_issuance(barrier_env):
+    service, _, _, _ = barrier_env
+    service.clock_health = lambda: False
+    with pytest.raises(protocol.BarrierError):
+        issue(service, make_request())
