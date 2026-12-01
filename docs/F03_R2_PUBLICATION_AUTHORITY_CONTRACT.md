@@ -433,7 +433,34 @@ The residual risk must be assigned to a named accountable security risk owner be
 - Separate privileged identities and operator groups.
 - Cross-domain trust, key, retention, and recovery changes require two-person approval as in §3.4.
 
-Actual identity policies, resource policies, trust policies, SCPs where applicable, and CloudTrail evidence must be reviewed. Policy examples and mocked policy tests are not qualification evidence.
+**Approval-governance identity**
+- Maintains approver eligibility/roster policy and authorizes roster/delegation changes under two-person governance/custodian approval.
+- Cannot administer the audit custodian, publication authority, checkpoint signer, anchor, or alerting controls.
+
+**Checkpoint/floor publisher identity**
+- Writes signed, versioned checkpoint/floor records only to the configured evidence source.
+- Cannot write the anchor, lifecycle audit chain, publication witness chain, approver roster, or its own trust roots.
+
+**Evidence/alerting identity**
+- Receives audit/publication/administrative telemetry and generates alerts in its independent account.
+- Cannot alter source audit, anchor, publication evidence, approval, checkpoint, or custodian records.
+
+**Account/domain/credential matrix (normative)**
+
+| Identity class | Trust domain / account | Credential or key class | Permitted operations | Explicitly prohibited |
+|---|---|---|---|---|
+| Application workload | Application account | Workload credential | Submit authorized lifecycle events and advancement requests | Anchor writes, admin roles, source/evidence mutation, signing approvals/checkpoints |
+| Publication authority | Publication-authority/anchor account | Service identity; authority signing key where required | Read evidence, scoped conditional anchor write, protected pin/evidence write, append witness digest | Lifecycle audit append; custodian/admin; trust-root mutation |
+| Audit producer | Application account, constrained workload identity | Producer credential | Append authorized event classes through custodian API | Update/delete, retention, snapshots, signing, sequence allocation |
+| Audit custodian | Audit-custodian account | Receipt/manifest/witness signing keys | Append sequencing, immutable retention, snapshots/receipts; dedicated witness-chain append | Application/authority role assumption; unilateral cross-domain admin |
+| Approval governance / approvers | Approval-governance account | Human hardware-backed approval keys; governance service credential | Sign scoped decisions and roster/policy changes; direct decision ingress | Anchor, audit-store, checkpoint/floor, custodian, alerting administration |
+| Checkpoint/floor publisher | Checkpoint/evidence account | Checkpoint/floor signing keys | Sign and publish scoped checkpoint/floor artifacts | Anchor writes, lifecycle/witness mutation, approver-roster administration, self-trust changes |
+| Evidence/alerting | Evidence/alerting account | Monitoring/ingestion identity | Independent log ingestion, alerting, evidence retention | Source mutation, trust/authorization changes, anchor or approval actions |
+| Organization management/root | Organization management account | Hardware-backed MFA, break-glass credentials | Restricted account-level governance/recovery with independent approval | Routine workloads; unilateral quorum satisfaction; bypass of evidence controls |
+
+This matrix is a required design artifact and must be instantiated with exact account IDs, role names, key IDs, resource scopes, and cross-account trust relationships before qualification. Values are deployment-specific and are not invented in this contract.
+
+Actual identity policies, resource policies, trust policies, SCPs where applicable, and CloudTrail evidence must be reviewed. Policy examples and mocked policy tests are not qualification evidence. Policy examples and mocked policy tests are not qualification evidence.
 
 ### 9.2 Signing-key trust root and lifecycle
 
