@@ -188,7 +188,18 @@ class IntentTransactionAdapter:
             "ConditionExpression": "#generation = :expected AND #anchor = :expected_anchor",
             "ExpressionAttributeNames": {"#generation": "generation", "#anchor": "anchor_json"},
             "ExpressionAttributeValues": {":expected": {"N": str(expected_generation)}, ":expected_anchor": {"S": expected_anchor_json}}}}
-        self._transact([intent_put, pointer_put, check_anchor], token=f"open:{store_id}:{intent_id}")
+        try:
+            self._transact([intent_put, pointer_put, check_anchor], token=f"open:{store_id}:{intent_id}")
+        except IntentUnavailable:
+            recovered = self._read(self.intent_table, self._intent_key(store_id, intent_id))
+            current_pointer = self._read(self.intent_table, pointer_key)
+            if (
+                recovered and recovered.get("expected_anchor_json") == item["expected_anchor_json"]
+                and recovered.get("proposed_anchor_json") == item["proposed_anchor_json"]
+                and current_pointer and current_pointer.get("current_intent_id", {}).get("S") == intent_id
+            ):
+                return {"store_id": store_id, "intent_id": intent_id, "status": recovered["status"]["S"], "expected_generation": expected_generation}
+            raise
         return {"store_id": store_id, "intent_id": intent_id, "status": "OPEN", "expected_generation": expected_generation}
 
     def _get_intent(self, store_id: str, intent_id: str) -> dict[str, Any]:
