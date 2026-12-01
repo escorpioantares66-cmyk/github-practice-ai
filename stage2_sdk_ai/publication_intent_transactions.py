@@ -205,9 +205,27 @@ class IntentTransactionAdapter:
                 and recovered.get("proposed_anchor_json") == item["proposed_anchor_json"]
                 and current_pointer and current_pointer.get("current_intent_id", {}).get("S") == intent_id
             ):
-                return {"store_id": store_id, "intent_id": intent_id, "status": recovered["status"]["S"], "expected_generation": expected_generation}
+                return {
+                    "store_id": store_id,
+                    "intent_id": intent_id,
+                    "status": recovered["status"]["S"],
+                    "expected_generation": expected_generation,
+                    "fencing_token": int(recovered["fencing_token"]["N"]),
+                    "transition_version": int(recovered["transition_version"]["N"]),
+                    "anchor_sha256": hashlib.sha256(expected_anchor_json.encode()).hexdigest(),
+                    "proposed_anchor_sha256": hashlib.sha256(recovered["proposed_anchor_json"]["S"].encode()).hexdigest(),
+                }
             raise
-        return {"store_id": store_id, "intent_id": intent_id, "status": "OPEN", "expected_generation": expected_generation}
+        return {
+            "store_id": store_id,
+            "intent_id": intent_id,
+            "status": "OPEN",
+            "expected_generation": expected_generation,
+            "fencing_token": int(item["fencing_token"]["N"]),
+            "transition_version": int(item["transition_version"]["N"]),
+            "anchor_sha256": hashlib.sha256(expected_anchor_json.encode()).hexdigest(),
+            "proposed_anchor_sha256": hashlib.sha256(item["proposed_anchor_json"]["S"].encode()).hexdigest(),
+        }
 
     def _get_intent(self, store_id: str, intent_id: str) -> dict[str, Any]:
         intent = self._read(self.intent_table, self._intent_key(store_id, intent_id))
