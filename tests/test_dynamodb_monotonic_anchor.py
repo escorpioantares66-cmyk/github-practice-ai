@@ -127,7 +127,7 @@ def test_advance_requires_configured_atomic_intent_and_proof_authorities(monkeyp
             current, next_floor, authority=AUTH, store_id=STORE,
             candidate_checkpoint=candidate_envelope(next_floor),
             intent_id="publish-1",
-            transition_proof={"unverified": True},
+            transition_proof_factory=lambda reservation: {},
         )
     assert client.item["generation"]["N"] == "1"
 
