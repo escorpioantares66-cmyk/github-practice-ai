@@ -20,6 +20,7 @@ class DeterministicDynamo:
         self.items = {}
         self.transactions = []
         self.fail_next_transaction = False
+        self.fail_after_transaction = False
 
     def get_item(self, *, TableName, Key, ConsistentRead=False):
         assert ConsistentRead is True
@@ -83,6 +84,9 @@ class DeterministicDynamo:
                 elif op == "Update":
                     self.items[(table, key)] = copy.deepcopy(spec["_test_replacement"])
             self.transactions.append(copy.deepcopy(TransactItems))
+            if self.fail_after_transaction:
+                self.fail_after_transaction = False
+                raise RuntimeError("simulated response loss after atomic commit")
             return {"ResponseMetadata": {"HTTPStatusCode": 200}}
 
 
@@ -222,3 +226,41 @@ def test_commit_rejects_same_generation_anchor_payload_tamper():
         adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))
     assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 4
     assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "OPEN"
+
+
+def test_commit_recovers_when_transaction_committed_but_response_was_lost():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
+    client.fail_after_transaction = True
+    result = adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))
+    assert result["status"] == "COMMITTED"
+    assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 5
+
+
+def test_open_recovers_after_transaction_response_loss():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    client.fail_after_transaction = True
+    result = adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
+    assert result["status"] == "OPEN"
+    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "OPEN"
+
+
+def test_fence_recovers_after_transaction_response_loss():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
+    client.fail_after_transaction = True
+    result = adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "fence"))
+    assert result["status"] == "FENCED"
+
+
+def test_abandon_recovers_after_transaction_response_loss():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
+    adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "fence"))
+    client.fail_after_transaction = True
+    result = adapter.abandon_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "abandon"))
+    assert result["status"] == "ABANDONED"
