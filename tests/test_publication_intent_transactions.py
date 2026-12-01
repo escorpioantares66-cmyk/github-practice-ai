@@ -196,7 +196,7 @@ def test_delayed_commit_is_fenced_after_abandon_and_new_intent():
     adapter.open_intent(store_id="s1", intent_id="new", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     with pytest.raises(IntentConflict):
         adapter.commit_intent(store_id="s1", intent_id="old", expected_generation=4, proof=proof_for(client, "old", "commit", token=1))  # noqa: E501
-    assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 4
+    assert client.items[("anchor", (("store_id", "s1"),))]["generation"]["N"] == "4"
 
 
 def test_abandon_requires_custodian_witness_and_preserves_fenced_state():
@@ -223,7 +223,7 @@ def test_transaction_outage_does_not_partially_commit():
     client.fail_next_transaction = True
     with pytest.raises(IntentUnavailable):
         adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))  # noqa: E501
-    assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 4
+    assert client.items[("anchor", (("store_id", "s1"),))]["generation"]["N"] == "4"
     assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "OPEN"
 
 
@@ -247,7 +247,7 @@ def test_commit_rejects_same_generation_anchor_payload_tamper():
     client.items[("anchor", (("store_id", "s1"),))]["anchor_json"] = {"S": "{\"generation\":4,\"tampered\":true}"}  # noqa: E501
     with pytest.raises(IntentConflict):
         adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))  # noqa: E501
-    assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 4
+    assert client.items[("anchor", (("store_id", "s1"),))]["generation"]["N"] == "4"
     assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "OPEN"
 
 
