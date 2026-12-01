@@ -187,10 +187,34 @@ class IntentTransactionAdapter:
             "transition_version": {"N": str(int(pointer.get("transition_version", {}).get("N", "0")) + 1 if pointer else "1")},  # noqa: E501
         }
         intent_put = {"Put": {"TableName": self.intent_table, "Item": item, "ConditionExpression": "attribute_not_exists(store_id)"}}  # noqa: E501
-        pointer_put = {"Put": {"TableName": self.intent_table, "Item": pointer_item,
-            "ConditionExpression": "attribute_not_exists(store_id)" if not pointer else "#status = :terminal AND #version = :version AND #counter = :counter",  # noqa: E501
-            "ExpressionAttributeNames": {"#status": "status", "#version": "transition_version", "#counter": "fence_counter"} if pointer else {},  # noqa: E501
-            "ExpressionAttributeValues": {":terminal": {"S": pointer.get("status", {}).get("S")}, ":version": pointer.get("transition_version", {"N": "0"}), ":counter": pointer.get("fence_counter", {"N": "0"})}} if pointer else {}}  # noqa: E501
+        if pointer is None:
+            pointer_put = {
+                "Put": {
+                    "TableName": self.intent_table,
+                    "Item": pointer_item,
+                    "ConditionExpression": "attribute_not_exists(store_id)",
+                }
+            }
+        else:
+            pointer_put = {
+                "Put": {
+                    "TableName": self.intent_table,
+                    "Item": pointer_item,
+                    "ConditionExpression": (
+                        "#status = :terminal AND #version = :version AND #counter = :counter"
+                    ),
+                    "ExpressionAttributeNames": {
+                        "#status": "status",
+                        "#version": "transition_version",
+                        "#counter": "fence_counter",
+                    },
+                    "ExpressionAttributeValues": {
+                        ":terminal": pointer["status"],
+                        ":version": pointer["transition_version"],
+                        ":counter": pointer["fence_counter"],
+                    },
+                }
+            }
         check_anchor = {"ConditionCheck": {"TableName": self.anchor_table, "Key": self._anchor_key(store_id),  # noqa: E501
             "ConditionExpression": "#generation = :expected AND #anchor = :expected_anchor",
             "ExpressionAttributeNames": {"#generation": "generation", "#anchor": "anchor_json"},
