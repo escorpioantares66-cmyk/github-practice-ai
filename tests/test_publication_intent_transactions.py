@@ -96,6 +96,7 @@ def make_adapter(client=None, *, proof_verifier=None, custodian=None):
         client, anchor_table="anchor", intent_table="intents",
         proof_verifier=proof_verifier or (lambda p: p.get("signature_valid") is True),
         custodian_verifier=custodian or (lambda p: p.get("custodian_verified") is True),
+        clock=lambda: 100,
     )
     return adapter, client
 
@@ -108,10 +109,11 @@ def proof_for(client, intent_id, action, *, token=None, proof_id=None):
         "action": action,
         "store_id": "s1",
         "intent_id": intent_id,
+        "expected_generation": int(item["expected_generation"]["N"]),
         "transition_version": int(item["transition_version"]["N"]),
         "fencing_token": token,
         "anchor_sha256": hashlib.sha256(item["expected_anchor_json"]["S"].encode()).hexdigest(),
-        "proposed_anchor_sha256": __import__("hashlib").sha256(item["proposed_anchor_json"]["S"].encode()).hexdigest(),
+        "proposed_anchor_sha256": hashlib.sha256(item["proposed_anchor_json"]["S"].encode()).hexdigest(),
         "issued_at": 100,
         "nonce": f"nonce-{action}-{intent_id}",
     }
