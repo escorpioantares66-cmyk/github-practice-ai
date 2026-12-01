@@ -51,6 +51,10 @@ class DeterministicDynamo:
                 if "#status = :terminal" in cond and (old is None or old.get(names.get("#status", "status")) != values[":terminal"]):
                     raise IntentConflict("pointer is not terminal")
                 if "#version = :version" in cond and (old is None or old.get(names.get("#version", "transition_version")) != values[":version"]):
+                    raise IntentConflict("version mismatch")
+                if "#counter = :counter" in cond and (old is None or old.get(names.get("#counter", "fence_counter")) != values[":counter"]):
+                    raise IntentConflict("fence counter mismatch")
+                if "#version = :version" in cond and (old is None or old.get(names.get("#version", "transition_version")) != values[":version"]):
                     raise IntentConflict("transition version mismatch")
                 if "#counter = :counter" in cond and (old is None or old.get(names.get("#counter", "fence_counter")) != values[":counter"]):
                     raise IntentConflict("fencing counter mismatch")
@@ -60,6 +64,8 @@ class DeterministicDynamo:
                     raise IntentConflict("current intent changed")
                 if "#generation = :expected" in cond and (old is None or old.get(names.get("#generation", "generation")) != values[":expected"]):
                     raise IntentConflict("anchor generation changed")
+                if "#anchor = :expected_anchor" in cond and (old is None or old.get(names.get("#anchor", "anchor_json")) != values[":expected_anchor"]):
+                    raise IntentConflict("anchor bytes changed")
                 if "#anchor = :expected_anchor" in cond and (old is None or old.get(names.get("#anchor", "anchor_json")) != values[":expected_anchor"]):
                     raise IntentConflict("anchor bytes changed")
                 if op == "ConditionCheck":
