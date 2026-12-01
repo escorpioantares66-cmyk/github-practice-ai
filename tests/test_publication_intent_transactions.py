@@ -172,3 +172,16 @@ def test_proof_replay_idempotent_and_conflicting_replay_rejected():
     assert adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof) == first
     with pytest.raises(IntentConflict):
         adapter.fence_intent(store_id="s1", intent_id="i1", proof={**proof, "proof_id": "different"})
+
+
+
+def test_commit_rejects_same_generation_anchor_payload_tamper():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor={"generation": 4}, proposed_anchor={"generation": 5})
+    # Simulate an out-of-band replacement that kept the generation but changed payload.
+    client.items[("anchor", (("store_id", "s1"),))]["anchor_json"] = {"S": "{\"generation\":4,\"tampered\":true}"}
+    with pytest.raises(IntentConflict):
+        adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof={"signature_valid": True, "custodian_verified": True})
+    assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 4
+    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "OPEN"
