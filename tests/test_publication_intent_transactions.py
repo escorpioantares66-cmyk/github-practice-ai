@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -105,7 +106,7 @@ def proof_for(client, intent_id, action, *, token=None, proof_id=None):
         "intent_id": intent_id,
         "transition_version": int(item["transition_version"]["N"]),
         "fencing_token": token,
-        "anchor_sha256": __import__("hashlib").sha256(item["expected_anchor_json"]["S"].encode()).hexdigest(),
+        "anchor_sha256": hashlib.sha256(item["expected_anchor_json"]["S"].encode()).hexdigest(),
         "proposed_anchor_sha256": __import__("hashlib").sha256(item["proposed_anchor_json"]["S"].encode()).hexdigest(),
         "issued_at": 100,
         "nonce": f"nonce-{action}-{intent_id}",
