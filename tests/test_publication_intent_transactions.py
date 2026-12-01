@@ -9,7 +9,9 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from stage2_sdk_ai.publication_intent_transactions import (
-    IntentConflict, IntentTransactionAdapter, IntentUnavailable,
+    IntentConflict,
+    IntentTransactionAdapter,
+    IntentUnavailable,
 )
 
 
