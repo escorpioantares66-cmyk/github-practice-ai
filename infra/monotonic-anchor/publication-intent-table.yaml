@@ -1,0 +1,33 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: DynamoDB publication-intent reservation and fencing table. Deploy alongside the anchor table in the same account and Region so TransactWriteItems can atomically update both.
+Parameters:
+  IntentTableName:
+    Type: String
+    Default: sandbox-audit-publication-intents
+    AllowedPattern: "[A-Za-z0-9_.-]{3,255}"
+Resources:
+  PublicationIntentTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Ref IntentTableName
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: store_id
+          AttributeType: S
+        - AttributeName: intent_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: store_id
+          KeyType: HASH
+        - AttributeName: intent_id
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      DeletionProtectionEnabled: true
+Outputs:
+  IntentTableName:
+    Value: !Ref PublicationIntentTable
+  IntentTableArn:
+    Value: !GetAtt PublicationIntentTable.Arn
