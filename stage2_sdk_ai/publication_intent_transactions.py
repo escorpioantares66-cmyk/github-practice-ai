@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 from typing import Any, Callable
 
 from .external_monotonic_anchor import MonotonicAnchorUnavailable
@@ -38,10 +39,7 @@ def _canonical(value: Any) -> str:
 def _proof_id(proof: Any) -> str:
     if not isinstance(proof, dict):
         raise IntentUnavailable("transition proof must be an object")
-    pid = proof.get("proof_id")
-    if pid is None:
-        pid = hashlib.sha256(_canonical(proof).encode("utf-8")).hexdigest()
-    return _valid_id(pid, "transition proof ID")
+    return hashlib.sha256(_canonical(proof).encode("utf-8")).hexdigest()
 
 
 class IntentTransactionAdapter:
