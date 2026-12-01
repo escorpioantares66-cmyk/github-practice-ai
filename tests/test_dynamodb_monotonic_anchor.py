@@ -112,28 +112,25 @@ def test_bootstrap_is_once_only_and_does_not_overwrite(monkeypatch):
     assert client.item["generation"]["N"] == "1"
 
 
-def test_advance_uses_generation_cas_and_rejects_stale_writer(monkeypatch):
+def test_advance_requires_configured_atomic_intent_and_proof_authorities(monkeypatch):
     mock_history(monkeypatch)
     client = FakeDynamo()
     store = DynamoDBAnchorStore(client, table_name="external-anchor-table")
-    initial_floor = make_floor()
+    floor = make_floor()
     current = store.bootstrap(
-        initial_floor, authority=AUTH, store_id=STORE,
-        candidate_checkpoint=candidate_envelope(initial_floor),
+        floor, authority=AUTH, store_id=STORE,
+        candidate_checkpoint=candidate_envelope(floor),
     )
     next_floor = make_floor(sequence=1, created=101.0, checkpoint_id="b" * 32)
-    next_anchor = store.advance(
-        current, next_floor, authority=AUTH, store_id=STORE,
-        candidate_checkpoint=candidate_envelope(next_floor),
-    )
-    assert next_anchor["generation"] == 2
-    later_floor = make_floor(sequence=2, created=102.0, checkpoint_id="c" * 32)
-    with pytest.raises(MonotonicAnchorUnavailable):
+    with pytest.raises(MonotonicAnchorUnavailable, match="atomic intent table"):
         store.advance(
-            current, later_floor, authority=AUTH, store_id=STORE,
-            candidate_checkpoint=candidate_envelope(later_floor),
+            current, next_floor, authority=AUTH, store_id=STORE,
+            candidate_checkpoint=candidate_envelope(next_floor),
+            intent_id="publish-1",
+            transition_proof={"unverified": True},
         )
-    assert client.item["generation"]["N"] == "2"
+    assert client.item["generation"]["N"] == "1"
+
 
 
 def test_advance_rejects_same_generation_but_tampered_anchor_payload(monkeypatch):
@@ -311,33 +308,19 @@ def test_two_concurrent_bootstraps_only_one_wins_atomically(monkeypatch):
     assert client.item["generation"]["N"] == "1"
 
 
-def test_two_concurrent_advances_from_same_generation_only_one_wins(monkeypatch):
+def test_direct_advancement_is_disabled_without_atomic_intent_adapter(monkeypatch):
     mock_history(monkeypatch)
     client = AtomicRaceDynamo()
     store = DynamoDBAnchorStore(client, table_name="external-anchor-table")
-    initial_floor = make_floor()
+    floor = make_floor()
     current = store.bootstrap(
-        initial_floor, authority=AUTH, store_id=STORE,
-        candidate_checkpoint=candidate_envelope(initial_floor),
+        floor, authority=AUTH, store_id=STORE,
+        candidate_checkpoint=candidate_envelope(floor),
     )
-    client.read_barrier = threading.Barrier(2)
-    candidate_a = make_floor(sequence=1, created=101.0, checkpoint_id="b" * 32)
-    candidate_b = make_floor(sequence=1, created=102.0, checkpoint_id="c" * 32)
-
-    def advance(floor):
-        try:
-            return store.advance(
-                current, floor, authority=AUTH, store_id=STORE,
-                candidate_checkpoint=candidate_envelope(floor),
-            )
-        except MonotonicAnchorUnavailable:
-            return None
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(advance, [candidate_a, candidate_b]))
-
-    assert sum(result is not None for result in results) == 1
-    assert client.item["generation"]["N"] == "2"
-    persisted = json.loads(client.item["anchor_json"]["S"])
-    assert persisted["candidate_sequence"] == 1
-    assert persisted["candidate_checkpoint_id"] in {"b" * 32, "c" * 32}
+    next_floor = make_floor(sequence=1, created=101.0, checkpoint_id="b" * 32)
+    with pytest.raises(MonotonicAnchorUnavailable):
+        store.advance(
+            current, next_floor, authority=AUTH, store_id=STORE,
+            candidate_checkpoint=candidate_envelope(next_floor),
+        )
+    assert client.item["generation"]["N"] == "1"
