@@ -272,13 +272,26 @@ class IntentTransactionAdapter:
     ) -> dict[str, Any]:
         store_id, intent_id = _valid_id(store_id, "store ID"), _valid_id(intent_id, "intent ID")
         intent = self._get_intent(store_id, intent_id)
-        proof_id = self._verify_proof(proof, self._proof_claims(intent, action="commit", token=int(intent["fencing_token"]["N"])))  # noqa: E501
-        if intent.get("status", {}).get("S") == "COMMITTED":
-            if intent.get("commit_proof_id", {}).get("S") == proof_id:
-                return {"store_id": store_id, "intent_id": intent_id, "status": "COMMITTED", "proof_id": proof_id}  # noqa: E501
+        state = intent.get("status", {}).get("S")
+        if state == "COMMITTED":
+            proof_id = _proof_id(proof)
+            if self._verify_replay(
+                proof,
+                stored_proof_json=intent.get("transition_proof_json", {}).get("S"),
+                stored_proof_id=intent.get("commit_proof_id", {}).get("S"),
+            ):
+                return {
+                    "store_id": store_id, "intent_id": intent_id,
+                    "status": "COMMITTED", "proof_id": proof_id,
+                }
             raise IntentConflict("conflicting commit replay")
-        if intent.get("status", {}).get("S") != "OPEN" or intent.get("expected_generation", {}).get("N") != str(expected_generation):  # noqa: E501
+        if state != "OPEN" or intent.get("expected_generation", {}).get("N") != str(expected_generation):  # noqa: E501
             raise IntentConflict("intent is not open for this generation")
+        proof_id = self._verify_proof(
+            proof, self._proof_claims(
+                intent, action="commit", token=int(intent["fencing_token"]["N"])
+            )
+        )
         proposed = json.loads(intent["proposed_anchor_json"]["S"])
         anchor_item = {
             "store_id": {"S": store_id}, "generation": {"N": str(proposed["generation"])},
@@ -325,13 +338,26 @@ class IntentTransactionAdapter:
     def fence_intent(self, *, store_id: str, intent_id: str, proof: dict[str, Any]) -> dict[str, Any]:  # noqa: E501
         store_id, intent_id = _valid_id(store_id, "store ID"), _valid_id(intent_id, "intent ID")
         intent = self._get_intent(store_id, intent_id)
-        proof_id = self._verify_proof(proof, self._proof_claims(intent, action="fence", token=int(intent["fencing_token"]["N"])))  # noqa: E501
-        if intent.get("status", {}).get("S") == "FENCED":
-            if intent.get("fence_proof_id", {}).get("S") == proof_id:
-                return {"store_id": store_id, "intent_id": intent_id, "status": "FENCED", "proof_id": proof_id}  # noqa: E501
+        state = intent.get("status", {}).get("S")
+        if state == "FENCED":
+            proof_id = _proof_id(proof)
+            if self._verify_replay(
+                proof,
+                stored_proof_json=intent.get("transition_proof_json", {}).get("S"),
+                stored_proof_id=intent.get("fence_proof_id", {}).get("S"),
+            ):
+                return {
+                    "store_id": store_id, "intent_id": intent_id,
+                    "status": "FENCED", "proof_id": proof_id,
+                }
             raise IntentConflict("conflicting fence replay")
-        if intent.get("status", {}).get("S") != "OPEN":
+        if state != "OPEN":
             raise IntentConflict("only open intents may be fenced")
+        proof_id = self._verify_proof(
+            proof, self._proof_claims(
+                intent, action="fence", token=int(intent["fencing_token"]["N"])
+            )
+        )
         pointer = self._read(self.intent_table, self._intent_key(store_id, _CURRENT))
         if not pointer or pointer.get("current_intent_id", {}).get("S") != intent_id:
             raise IntentConflict("intent is no longer current")
