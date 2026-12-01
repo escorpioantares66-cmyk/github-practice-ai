@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -210,7 +211,8 @@ def test_abandon_requires_custodian_witness_and_preserves_fenced_state():
 
 @pytest.mark.parametrize("proof", [{}, {"signature_valid": False, "custodian_verified": True}, {"signature_valid": True, "custodian_verified": False}])  # noqa: E501
 def test_proof_validation_fails_closed(proof):
-    adapter, _ = make_adapter()
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
     adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     with pytest.raises(IntentUnavailable):
         adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof)
@@ -375,7 +377,7 @@ def test_anchor_store_advance_uses_reserved_token_and_atomic_transaction(monkeyp
             "fencing_token": reservation["fencing_token"],
             "anchor_sha256": reservation["anchor_sha256"],
             "proposed_anchor_sha256": reservation["proposed_anchor_sha256"],
-            "issued_at": 100, "nonce": "commit-proof-1",
+            "issued_at": int(time.time()), "nonce": "commit-proof-1",
         }
         return {"claims": claims, "signature_valid": True, "custodian_verified": True}
     advanced = store.advance(
