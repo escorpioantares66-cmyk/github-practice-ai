@@ -89,7 +89,7 @@ def initial_anchor():
 
 def test_open_intent_atomically_reserves_current_intent():
     adapter, client = make_adapter()
-    item = adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, proposed_anchor={"generation": 5})
+    item = adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor={"generation": 4}, proposed_anchor={"generation": 5})
     assert item["status"] == "OPEN"
     assert len(client.transactions) == 1 and len(client.transactions[0]) == 3
 
