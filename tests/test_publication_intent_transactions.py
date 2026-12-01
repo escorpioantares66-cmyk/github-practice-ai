@@ -151,7 +151,7 @@ def test_open_intent_atomically_reserves_current_intent():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
     item = adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
-    assert item["status"] == "OPEN"
+    assert item["status"] == {"S": "OPEN"}
     assert len(client.transactions) == 1 and len(client.transactions[0]) == 3
 
 
@@ -160,7 +160,7 @@ def test_commit_atomically_updates_anchor_and_intent_state():
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
     adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     result = adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))  # noqa: E501
-    assert result["status"] == "COMMITTED"
+    assert result["status"] == {"S": "COMMITTED"}
     assert client.items[("anchor", (("store_id", "s1"),))]["generation"]["N"] == "5"
     assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "COMMITTED"  # noqa: E501
 
@@ -169,6 +169,8 @@ def test_commit_vs_fence_race_has_one_winner():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
     adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
+    commit_proof = proof_for(client, "i1", "commit")
+    fence_proof = proof_for(client, "i1", "fence")
     barrier = threading.Barrier(2)
     def run(fn):
         barrier.wait()
@@ -202,11 +204,12 @@ def test_delayed_commit_is_fenced_after_abandon_and_new_intent():
 
 def test_abandon_requires_custodian_witness_and_preserves_fenced_state():
     adapter, client = make_adapter(custodian=lambda p: p.get("custodian_verified") is True)
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
     adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "fence"))
     with pytest.raises(IntentUnavailable):
         adapter.abandon_intent(store_id="s1", intent_id="i1", proof={**proof_for(client, "i1", "abandon"), "custodian_verified": False})  # noqa: E501
-    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "FENCED"  # noqa: E501
+    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == {"S": "FENCED"}  # noqa: E501
 
 
 @pytest.mark.parametrize("proof", [{}, {"signature_valid": False, "custodian_verified": True}, {"signature_valid": True, "custodian_verified": False}])  # noqa: E501
