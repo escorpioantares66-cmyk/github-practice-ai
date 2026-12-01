@@ -1,3 +1,13 @@
+    def _verify_replay(self, proof: dict[str, Any], *, stored_proof_json: str | None, stored_proof_id: str | None) -> bool:  # noqa: E501
+        if not stored_proof_json or not stored_proof_id:
+            return False
+        if _canonical(proof) != stored_proof_json or _proof_id(proof) != stored_proof_id:
+            return False
+        try:
+            return self.proof_verifier(proof) is True and self.custodian_verifier(proof) is True
+        except Exception as exc:
+            raise IntentUnavailable("transition proof replay verification unavailable") from exc
+
 """Atomic publication-intent lifecycle transactions.
 
 This adapter uses DynamoDB TransactWriteItems for anchor advancement and intent
