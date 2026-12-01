@@ -133,11 +133,17 @@ class IntentTransactionAdapter:
         except IntentConflict:
             raise
         except Exception as exc:
-            # Conditional cancellation is surfaced as a conflict; other failures
-            # remain unavailable and must be reconciled by a consistent read.
-            if "conditional" in str(exc).lower() or "conflict" in str(exc).lower():
+            response = getattr(exc, "response", {}) or {}
+            error = response.get("Error", {}) if isinstance(response, dict) else {}
+            code = error.get("Code", "")
+            reasons = response.get("CancellationReasons", []) if isinstance(response, dict) else []
+            reason_codes = {r.get("Code") for r in reasons if isinstance(r, dict)}
+            if (
+                code in {"ConditionalCheckFailedException", "TransactionCanceledException"}
+                and reason_codes.intersection({"ConditionalCheckFailed", "TransactionConflict"})
+            ) or "conditional" in str(exc).lower() or "conflict" in str(exc).lower():
                 raise IntentConflict("intent transaction condition rejected") from exc
-            raise IntentUnavailable("atomic intent transaction failed") from exc
+            raise IntentUnavailable("atomic intent transaction outcome is uncertain") from exc
 
     def open_intent(
         self, *, store_id: str, intent_id: str, expected_generation: int,
@@ -229,7 +235,21 @@ class IntentTransactionAdapter:
                 "ExpressionAttributeNames": {"#status": "status", "#current": "current_intent_id", "#version": "transition_version"},
                 "ExpressionAttributeValues": {":open": {"S": "OPEN"}, ":intent": {"S": intent_id}, ":version": pointer["transition_version"]}}},
         ]
-        self._transact(items, token=f"commit:{store_id}:{intent_id}:{proof_id}")
+        try:
+            self._transact(items, token=f"commit:{store_id}:{intent_id}:{proof_id}")
+        except IntentUnavailable:
+            # A lost response can hide a successful transaction. Only a
+            # strongly-consistent read of both records can confirm completion.
+            recovered = self._read(self.intent_table, self._intent_key(store_id, intent_id))
+            anchor_after = self._read(self.anchor_table, self._anchor_key(store_id))
+            if (
+                recovered and recovered.get("status", {}).get("S") == "COMMITTED"
+                and recovered.get("commit_proof_id", {}).get("S") == proof_id
+                and anchor_after and anchor_after.get("anchor_json") == anchor_item["anchor_json"]
+                and anchor_after.get("generation") == anchor_item["generation"]
+            ):
+                return {"store_id": store_id, "intent_id": intent_id, "status": "COMMITTED", "proof_id": proof_id}
+            raise
         return {"store_id": store_id, "intent_id": intent_id, "status": "COMMITTED", "proof_id": proof_id}
 
     def fence_intent(self, *, store_id: str, intent_id: str, proof: dict[str, Any]) -> dict[str, Any]:
