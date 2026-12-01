@@ -48,14 +48,23 @@ class DeterministicDynamo:
                     raise IntentConflict("conditional transaction conflict")
                 if "#status = :open" in cond and (old is None or old.get(names.get("#status", "status")) != values[":open"]):
                     raise IntentConflict("intent is not open")
+                if "#status = :terminal" in cond and (old is None or old.get(names.get("#status", "status")) != values[":terminal"]):
+                    raise IntentConflict("pointer is not terminal")
+                if "#status = :fenced" in cond and (old is None or old.get(names.get("#status", "status")) != values[":fenced"]):
+                    raise IntentConflict("intent is not fenced")
                 if "#current = :intent" in cond and (old is None or old.get(names.get("#current", "current_intent_id")) != values[":intent"]):
                     raise IntentConflict("current intent changed")
                 if "#generation = :expected" in cond and (old is None or old.get(names.get("#generation", "generation")) != values[":expected"]):
                     raise IntentConflict("anchor generation changed")
+                if op == "ConditionCheck":
+                    staged.append((op, table, key, None, spec))
+                    continue
                 staged.append((op, table, key, copy.deepcopy(item), spec))
             for op, table, key, item, spec in staged:
                 if op == "Put":
                     self.items[(table, key)] = item
+                elif op == "ConditionCheck":
+                    pass
                 elif op == "Delete":
                     self.items.pop((table, key), None)
                 elif op == "Update":
@@ -82,7 +91,7 @@ def test_open_intent_atomically_reserves_current_intent():
     adapter, client = make_adapter()
     item = adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, proposed_anchor={"generation": 5})
     assert item["status"] == "OPEN"
-    assert len(client.transactions) == 1 and len(client.transactions[0]) == 2
+    assert len(client.transactions) == 1 and len(client.transactions[0]) == 3
 
 
 def test_commit_atomically_updates_anchor_and_intent_state():
