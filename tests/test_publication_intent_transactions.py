@@ -158,7 +158,7 @@ def test_commit_vs_fence_race_has_one_winner():
         except IntentConflict: return "lost"
     with ThreadPoolExecutor(max_workers=2) as pool:
         a = pool.submit(run, lambda: adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit")))
-        b = pool.submit(run, lambda: adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "commit")))
+        b = pool.submit(run, lambda: adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "fence")))
         outcomes = [a.result(), b.result()]
     assert sum(x != "lost" for x in outcomes) == 1
     status = client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"]
@@ -175,14 +175,14 @@ def test_delayed_commit_is_fenced_after_abandon_and_new_intent():
     adapter.abandon_intent(store_id="s1", intent_id="old", proof=proof_for(client, "old", "abandon", proof_id="abandon-old"))
     adapter.open_intent(store_id="s1", intent_id="new", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
     with pytest.raises(IntentConflict):
-        adapter.commit_intent(store_id="s1", intent_id="old", expected_generation=4, proof=proof_for(client, "i1", "commit"))
+        adapter.commit_intent(store_id="s1", intent_id="old", expected_generation=4, proof=proof_for(client, "old", "commit"))
     assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 4
 
 
 def test_abandon_requires_custodian_witness_and_preserves_fenced_state():
     adapter, client = make_adapter(custodian=lambda p: p.get("custodian_verified") is True)
     adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
-    adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "commit"))
+    adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "fence"))
     with pytest.raises(IntentUnavailable):
         adapter.abandon_intent(store_id="s1", intent_id="i1", proof={**proof_for(client, "i1", "abandon"), "custodian_verified": False})
     assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "FENCED"
@@ -208,7 +208,8 @@ def test_transaction_outage_does_not_partially_commit():
 
 
 def test_proof_replay_idempotent_and_conflicting_replay_rejected():
-    adapter, _ = make_adapter()
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
     adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
     proof = proof_for(client, "i1", "fence", proof_id="p1")
     first = adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof)
