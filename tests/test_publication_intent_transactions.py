@@ -179,8 +179,8 @@ def test_commit_vs_fence_race_has_one_winner():
         except IntentConflict:
             return "lost"
     with ThreadPoolExecutor(max_workers=2) as pool:
-        a = pool.submit(run, lambda: adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit")))  # noqa: E501
-        b = pool.submit(run, lambda: adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "fence")))  # noqa: E501
+        a = pool.submit(run, lambda: adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=commit_proof))  # noqa: E501
+        b = pool.submit(run, lambda: adapter.fence_intent(store_id="s1", intent_id="i1", proof=fence_proof))  # noqa: E501
         outcomes = [a.result(), b.result()]
     assert sum(x != "lost" for x in outcomes) == 1
     status = client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"]
