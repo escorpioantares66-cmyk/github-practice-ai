@@ -48,27 +48,27 @@ class DeterministicDynamo:
                 names = spec.get("ExpressionAttributeNames", {})
                 if "attribute_not_exists" in cond and old is not None:
                     raise IntentConflict("conditional transaction conflict")
-                if "#status = :open" in cond and (old is None or old.get(names.get("#status", "status")) != values[":open"]):
+                if "#status = :open" in cond and (old is None or old.get(names.get("#status", "status")) != values[":open"]):  # noqa: E501
                     raise IntentConflict("intent is not open")
-                if "#status = :terminal" in cond and (old is None or old.get(names.get("#status", "status")) != values[":terminal"]):
+                if "#status = :terminal" in cond and (old is None or old.get(names.get("#status", "status")) != values[":terminal"]):  # noqa: E501
                     raise IntentConflict("pointer is not terminal")
-                if "#version = :version" in cond and (old is None or old.get(names.get("#version", "transition_version")) != values[":version"]):
+                if "#version = :version" in cond and (old is None or old.get(names.get("#version", "transition_version")) != values[":version"]):  # noqa: E501
                     raise IntentConflict("version mismatch")
-                if "#counter = :counter" in cond and (old is None or old.get(names.get("#counter", "fence_counter")) != values[":counter"]):
+                if "#counter = :counter" in cond and (old is None or old.get(names.get("#counter", "fence_counter")) != values[":counter"]):  # noqa: E501
                     raise IntentConflict("fence counter mismatch")
-                if "#version = :version" in cond and (old is None or old.get(names.get("#version", "transition_version")) != values[":version"]):
+                if "#version = :version" in cond and (old is None or old.get(names.get("#version", "transition_version")) != values[":version"]):  # noqa: E501
                     raise IntentConflict("transition version mismatch")
-                if "#counter = :counter" in cond and (old is None or old.get(names.get("#counter", "fence_counter")) != values[":counter"]):
+                if "#counter = :counter" in cond and (old is None or old.get(names.get("#counter", "fence_counter")) != values[":counter"]):  # noqa: E501
                     raise IntentConflict("fencing counter mismatch")
-                if "#status = :fenced" in cond and (old is None or old.get(names.get("#status", "status")) != values[":fenced"]):
+                if "#status = :fenced" in cond and (old is None or old.get(names.get("#status", "status")) != values[":fenced"]):  # noqa: E501
                     raise IntentConflict("intent is not fenced")
-                if "#current = :intent" in cond and (old is None or old.get(names.get("#current", "current_intent_id")) != values[":intent"]):
+                if "#current = :intent" in cond and (old is None or old.get(names.get("#current", "current_intent_id")) != values[":intent"]):  # noqa: E501
                     raise IntentConflict("current intent changed")
-                if "#generation = :expected" in cond and (old is None or old.get(names.get("#generation", "generation")) != values[":expected"]):
+                if "#generation = :expected" in cond and (old is None or old.get(names.get("#generation", "generation")) != values[":expected"]):  # noqa: E501
                     raise IntentConflict("anchor generation changed")
-                if "#anchor = :expected_anchor" in cond and (old is None or old.get(names.get("#anchor", "anchor_json")) != values[":expected_anchor"]):
+                if "#anchor = :expected_anchor" in cond and (old is None or old.get(names.get("#anchor", "anchor_json")) != values[":expected_anchor"]):  # noqa: E501
                     raise IntentConflict("anchor bytes changed")
-                if "#anchor = :expected_anchor" in cond and (old is None or old.get(names.get("#anchor", "anchor_json")) != values[":expected_anchor"]):
+                if "#anchor = :expected_anchor" in cond and (old is None or old.get(names.get("#anchor", "anchor_json")) != values[":expected_anchor"]):  # noqa: E501
                     raise IntentConflict("anchor bytes changed")
                 if op == "ConditionCheck":
                     staged.append((op, table, key, None, spec))
@@ -113,7 +113,7 @@ def proof_for(client, intent_id, action, *, token=None, proof_id=None):
         "transition_version": int(item["transition_version"]["N"]),
         "fencing_token": token,
         "anchor_sha256": hashlib.sha256(item["expected_anchor_json"]["S"].encode()).hexdigest(),
-        "proposed_anchor_sha256": hashlib.sha256(item["proposed_anchor_json"]["S"].encode()).hexdigest(),
+        "proposed_anchor_sha256": hashlib.sha256(item["proposed_anchor_json"]["S"].encode()).hexdigest(),  # noqa: E501
         "issued_at": 100,
         "nonce": f"nonce-{action}-{intent_id}",
     }
@@ -132,7 +132,7 @@ def initial_anchor():
 def test_open_intent_atomically_reserves_current_intent():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    item = adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
+    item = adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     assert item["status"] == "OPEN"
     assert len(client.transactions) == 1 and len(client.transactions[0]) == 3
 
@@ -140,25 +140,25 @@ def test_open_intent_atomically_reserves_current_intent():
 def test_commit_atomically_updates_anchor_and_intent_state():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
-    result = adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
+    result = adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))  # noqa: E501
     assert result["status"] == "COMMITTED"
     assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 5
-    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "COMMITTED"
+    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "COMMITTED"  # noqa: E501
 
 
 def test_commit_vs_fence_race_has_one_winner():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     barrier = threading.Barrier(2)
     def run(fn):
         barrier.wait()
         try: return fn()
         except IntentConflict: return "lost"
     with ThreadPoolExecutor(max_workers=2) as pool:
-        a = pool.submit(run, lambda: adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit")))
-        b = pool.submit(run, lambda: adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "fence")))
+        a = pool.submit(run, lambda: adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit")))  # noqa: E501
+        b = pool.submit(run, lambda: adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "fence")))  # noqa: E501
         outcomes = [a.result(), b.result()]
     assert sum(x != "lost" for x in outcomes) == 1
     status = client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"]
@@ -169,29 +169,29 @@ def test_commit_vs_fence_race_has_one_winner():
 def test_delayed_commit_is_fenced_after_abandon_and_new_intent():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="old", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
+    adapter.open_intent(store_id="s1", intent_id="old", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     proof = proof_for(client, "old", "fence", proof_id="fence-old")
     adapter.fence_intent(store_id="s1", intent_id="old", proof=proof)
-    adapter.abandon_intent(store_id="s1", intent_id="old", proof=proof_for(client, "old", "abandon", proof_id="abandon-old"))
-    adapter.open_intent(store_id="s1", intent_id="new", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
+    adapter.abandon_intent(store_id="s1", intent_id="old", proof=proof_for(client, "old", "abandon", proof_id="abandon-old"))  # noqa: E501
+    adapter.open_intent(store_id="s1", intent_id="new", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     with pytest.raises(IntentConflict):
-        adapter.commit_intent(store_id="s1", intent_id="old", expected_generation=4, proof=proof_for(client, "old", "commit"))
+        adapter.commit_intent(store_id="s1", intent_id="old", expected_generation=4, proof=proof_for(client, "old", "commit"))  # noqa: E501
     assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 4
 
 
 def test_abandon_requires_custodian_witness_and_preserves_fenced_state():
     adapter, client = make_adapter(custodian=lambda p: p.get("custodian_verified") is True)
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "fence"))
     with pytest.raises(IntentUnavailable):
-        adapter.abandon_intent(store_id="s1", intent_id="i1", proof={**proof_for(client, "i1", "abandon"), "custodian_verified": False})
-    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "FENCED"
+        adapter.abandon_intent(store_id="s1", intent_id="i1", proof={**proof_for(client, "i1", "abandon"), "custodian_verified": False})  # noqa: E501
+    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "FENCED"  # noqa: E501
 
 
-@pytest.mark.parametrize("proof", [{}, {"signature_valid": False, "custodian_verified": True}, {"signature_valid": True, "custodian_verified": False}])
+@pytest.mark.parametrize("proof", [{}, {"signature_valid": False, "custodian_verified": True}, {"signature_valid": True, "custodian_verified": False}])  # noqa: E501
 def test_proof_validation_fails_closed(proof):
     adapter, _ = make_adapter()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     with pytest.raises(IntentUnavailable):
         adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof)
 
@@ -199,10 +199,10 @@ def test_proof_validation_fails_closed(proof):
 def test_transaction_outage_does_not_partially_commit():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     client.fail_next_transaction = True
     with pytest.raises(IntentUnavailable):
-        adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))
+        adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))  # noqa: E501
     assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 4
     assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "OPEN"
 
@@ -210,23 +210,23 @@ def test_transaction_outage_does_not_partially_commit():
 def test_proof_replay_idempotent_and_conflicting_replay_rejected():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     proof = proof_for(client, "i1", "fence", proof_id="p1")
     first = adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof)
     assert adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof) == first
     with pytest.raises(IntentConflict):
-        adapter.fence_intent(store_id="s1", intent_id="i1", proof={**proof, "proof_id": "different"})
+        adapter.fence_intent(store_id="s1", intent_id="i1", proof={**proof, "proof_id": "different"})  # noqa: E501
 
 
 
 def test_commit_rejects_same_generation_anchor_payload_tamper():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     # Simulate an out-of-band replacement that kept the generation but changed payload.
-    client.items[("anchor", (("store_id", "s1"),))]["anchor_json"] = {"S": "{\"generation\":4,\"tampered\":true}"}
+    client.items[("anchor", (("store_id", "s1"),))]["anchor_json"] = {"S": "{\"generation\":4,\"tampered\":true}"}  # noqa: E501
     with pytest.raises(IntentConflict):
-        adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))
+        adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))  # noqa: E501
     assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 4
     assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "OPEN"
 
@@ -234,9 +234,9 @@ def test_commit_rejects_same_generation_anchor_payload_tamper():
 def test_commit_recovers_when_transaction_committed_but_response_was_lost():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     client.fail_after_transaction = True
-    result = adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))
+    result = adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))  # noqa: E501
     assert result["status"] == "COMMITTED"
     assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 5
 
@@ -245,7 +245,7 @@ def test_open_recovers_after_transaction_response_loss():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
     client.fail_after_transaction = True
-    result = adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
+    result = adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     assert result["status"] == "OPEN"
     assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "OPEN"
 
@@ -253,17 +253,17 @@ def test_open_recovers_after_transaction_response_loss():
 def test_fence_recovers_after_transaction_response_loss():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     client.fail_after_transaction = True
-    result = adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "fence"))
+    result = adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "fence"))  # noqa: E501
     assert result["status"] == "FENCED"
 
 
 def test_abandon_recovers_after_transaction_response_loss():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "fence"))
     client.fail_after_transaction = True
-    result = adapter.abandon_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "abandon"))
+    result = adapter.abandon_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "abandon"))  # noqa: E501
     assert result["status"] == "ABANDONED"
