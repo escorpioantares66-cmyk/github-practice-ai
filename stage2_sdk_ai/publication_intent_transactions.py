@@ -195,8 +195,8 @@ class IntentTransactionAdapter:
         self, *, store_id: str, intent_id: str, expected_generation: int, proof: dict[str, Any],
     ) -> dict[str, Any]:
         store_id, intent_id = _valid_id(store_id, "store ID"), _valid_id(intent_id, "intent ID")
-        proof_id = self._verify_proof(proof)
         intent = self._get_intent(store_id, intent_id)
+        proof_id = self._verify_proof(proof, self._proof_claims(intent, action="commit", token=int(intent["fencing_token"]["N"])))
         if intent.get("status", {}).get("S") == "COMMITTED":
             if intent.get("commit_proof_id", {}).get("S") == proof_id:
                 return {"store_id": store_id, "intent_id": intent_id, "status": "COMMITTED", "proof_id": proof_id}
@@ -234,8 +234,8 @@ class IntentTransactionAdapter:
 
     def fence_intent(self, *, store_id: str, intent_id: str, proof: dict[str, Any]) -> dict[str, Any]:
         store_id, intent_id = _valid_id(store_id, "store ID"), _valid_id(intent_id, "intent ID")
-        proof_id = self._verify_proof(proof)
         intent = self._get_intent(store_id, intent_id)
+        proof_id = self._verify_proof(proof, self._proof_claims(intent, action="fence", token=int(intent["fencing_token"]["N"])))
         if intent.get("status", {}).get("S") == "FENCED":
             if intent.get("fence_proof_id", {}).get("S") == proof_id:
                 return {"store_id": store_id, "intent_id": intent_id, "status": "FENCED", "proof_id": proof_id}
@@ -274,8 +274,8 @@ class IntentTransactionAdapter:
 
     def abandon_intent(self, *, store_id: str, intent_id: str, proof: dict[str, Any]) -> dict[str, Any]:
         store_id, intent_id = _valid_id(store_id, "store ID"), _valid_id(intent_id, "intent ID")
-        proof_id = self._verify_proof(proof)
         intent = self._get_intent(store_id, intent_id)
+        proof_id = self._verify_proof(proof, self._proof_claims(intent, action="abandon", token=int(intent["fenced_token"]["N"])))
         if intent.get("status", {}).get("S") == "ABANDONED":
             if intent.get("abandon_proof_id", {}).get("S") == proof_id:
                 return {"store_id": store_id, "intent_id": intent_id, "status": "ABANDONED", "proof_id": proof_id}
