@@ -139,7 +139,11 @@ def proof_for(client, intent_id, action, *, token=None, proof_id=None):
 
 
 def initial_anchor():
-    return {"store_id": "s1", "generation": 4, "anchor_json": "{\"generation\":4}"}
+    return {
+        "store_id": {"S": "s1"},
+        "generation": {"N": "4"},
+        "anchor_json": {"S": "{\"generation\":4}"},
+    }
 
 
 def test_open_intent_atomically_reserves_current_intent():
@@ -156,7 +160,7 @@ def test_commit_atomically_updates_anchor_and_intent_state():
     adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     result = adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))  # noqa: E501
     assert result["status"] == "COMMITTED"
-    assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 5
+    assert client.items[("anchor", (("store_id", "s1"),))]["generation"]["N"] == "5"
     assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "COMMITTED"  # noqa: E501
 
 
@@ -179,7 +183,7 @@ def test_commit_vs_fence_race_has_one_winner():
     status = client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"]
     assert status in {"COMMITTED", "FENCED"}
     if status == "FENCED":
-        assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 4
+        assert client.items[("anchor", (("store_id", "s1"),))]["generation"]["N"] == "4"
 
 
 def test_delayed_commit_is_fenced_after_abandon_and_new_intent():
@@ -254,7 +258,7 @@ def test_commit_recovers_when_transaction_committed_but_response_was_lost():
     client.fail_after_transaction = True
     result = adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))  # noqa: E501
     assert result["status"] == "COMMITTED"
-    assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 5
+    assert client.items[("anchor", (("store_id", "s1"),))]["generation"]["N"] == "5"
 
 
 def test_open_recovers_after_transaction_response_loss():
