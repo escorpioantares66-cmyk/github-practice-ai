@@ -162,7 +162,7 @@ class DynamoDBAnchorStore:
         except Exception as exc:
             # Leave the durable OPEN reservation blocking other writers.
             # Recovery/fencing must be explicit; do not auto-abandon.
-            raise MonotonicAnchorUnavailable("transition proof issuance failed; intent remains open") from exc
+            raise MonotonicAnchorUnavailable("transition proof issuance failed; intent remains open") from exc  # noqa: E501
         adapter.commit_intent(
             store_id=store_id, intent_id=intent_id,
             expected_generation=current["generation"], proof=transition_proof,
