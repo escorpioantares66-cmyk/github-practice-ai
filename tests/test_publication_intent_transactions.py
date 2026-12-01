@@ -253,7 +253,7 @@ def test_commit_rejects_same_generation_anchor_payload_tamper():
     with pytest.raises(IntentConflict):
         adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))  # noqa: E501
     assert client.items[("anchor", (("store_id", "s1"),))]["generation"]["N"] == "4"
-    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "OPEN"
+    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == {"S": "OPEN"}  # noqa: E501
 
 
 def test_commit_recovers_when_transaction_committed_but_response_was_lost():
@@ -272,7 +272,7 @@ def test_open_recovers_after_transaction_response_loss():
     client.fail_after_transaction = True
     result = adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     assert result["status"] == "OPEN"
-    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "OPEN"
+    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == {"S": "OPEN"}  # noqa: E501
 
 
 def test_fence_recovers_after_transaction_response_loss():
