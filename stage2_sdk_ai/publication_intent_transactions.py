@@ -1,0 +1,260 @@
+"""Atomic publication-intent lifecycle transactions.
+
+This adapter uses DynamoDB TransactWriteItems for anchor advancement and intent
+state transitions. The deterministic backend used in tests is not a durability
+or AWS-qualification claim.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import re
+from typing import Any, Callable
+
+from .external_monotonic_anchor import MonotonicAnchorUnavailable
+
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_CURRENT = "CURRENT"
+
+
+class IntentUnavailable(MonotonicAnchorUnavailable):
+    """Intent authority is unavailable or a transition proof is invalid."""
+
+
+class IntentConflict(IntentUnavailable):
+    """A conditional transaction lost a race or state precondition."""
+
+
+def _valid_id(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not _ID.fullmatch(value):
+        raise IntentUnavailable(f"invalid {label}")
+    return value
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _proof_id(proof: Any) -> str:
+    if not isinstance(proof, dict):
+        raise IntentUnavailable("transition proof must be an object")
+    pid = proof.get("proof_id")
+    if pid is None:
+        pid = hashlib.sha256(_canonical(proof).encode("utf-8")).hexdigest()
+    return _valid_id(pid, "transition proof ID")
+
+
+class IntentTransactionAdapter:
+    """DynamoDB transaction boundary for the intent fence and anchor row.
+
+    Both tables must reside in the same AWS account and Region. A separate
+    custodian must independently verify signed transition proofs. This adapter
+    does not itself establish that key custody is independent.
+    """
+
+    def __init__(
+        self,
+        client: Any,
+        *,
+        anchor_table: str,
+        intent_table: str,
+        proof_verifier: Callable[[dict[str, Any]], bool],
+        custodian_verifier: Callable[[dict[str, Any]], bool],
+    ):
+        if not anchor_table or not intent_table or anchor_table == intent_table:
+            raise IntentUnavailable("distinct anchor and intent tables are required")
+        self.client = client
+        self.anchor_table = anchor_table
+        self.intent_table = intent_table
+        self.proof_verifier = proof_verifier
+        self.custodian_verifier = custodian_verifier
+
+    @staticmethod
+    def _anchor_key(store_id: str) -> dict[str, Any]:
+        return {"store_id": {"S": store_id}}
+
+    @staticmethod
+    def _intent_key(store_id: str, intent_id: str) -> dict[str, Any]:
+        return {"store_id": {"S": store_id}, "intent_id": {"S": intent_id}}
+
+    def _read(self, table: str, key: dict[str, Any]) -> dict[str, Any] | None:
+        try:
+            result = self.client.get_item(TableName=table, Key=key, ConsistentRead=True)
+            return result.get("Item")
+        except Exception as exc:
+            raise IntentUnavailable("consistent intent/anchor read failed") from exc
+
+    def _verify_proof(self, proof: dict[str, Any]) -> str:
+        try:
+            signature_ok = self.proof_verifier(proof)
+            custodian_ok = self.custodian_verifier(proof)
+        except Exception as exc:
+            raise IntentUnavailable("transition proof verification unavailable") from exc
+        if signature_ok is not True or custodian_ok is not True:
+            raise IntentUnavailable("signed transition proof or custodian witness invalid")
+        return _proof_id(proof)
+
+    def _transact(self, items: list[dict[str, Any]], *, token: str) -> None:
+        try:
+            self.client.transact_write_items(
+                TransactItems=items,
+                ClientRequestToken=hashlib.sha256(token.encode()).hexdigest()[:32],
+            )
+        except IntentConflict:
+            raise
+        except Exception as exc:
+            # Conditional cancellation is surfaced as a conflict; other failures
+            # remain unavailable and must be reconciled by a consistent read.
+            if "conditional" in str(exc).lower() or "conflict" in str(exc).lower():
+                raise IntentConflict("intent transaction condition rejected") from exc
+            raise IntentUnavailable("atomic intent transaction failed") from exc
+
+    def open_intent(
+        self, *, store_id: str, intent_id: str, expected_generation: int,
+        proposed_anchor: dict[str, Any],
+    ) -> dict[str, Any]:
+        store_id = _valid_id(store_id, "store ID")
+        intent_id = _valid_id(intent_id, "intent ID")
+        if intent_id == _CURRENT or isinstance(expected_generation, bool) or not isinstance(expected_generation, int) or expected_generation < 1:
+            raise IntentUnavailable("invalid intent or expected generation")
+        if not isinstance(proposed_anchor, dict) or proposed_anchor.get("generation") != expected_generation + 1:
+            raise IntentUnavailable("proposed anchor generation must be exactly next")
+        pointer_key = self._intent_key(store_id, _CURRENT)
+        pointer = self._read(self.intent_table, pointer_key)
+        if pointer and pointer.get("status", {}).get("S") not in {"ABANDONED", "COMMITTED"}:
+            raise IntentConflict("another intent is active or fenced")
+        anchor = self._read(self.anchor_table, self._anchor_key(store_id))
+        if not anchor or anchor.get("generation", {}).get("N") != str(expected_generation):
+            raise IntentConflict("anchor generation is not the expected generation")
+        item = {
+            **self._intent_key(store_id, intent_id),
+            "status": {"S": "OPEN"},
+            "expected_generation": {"N": str(expected_generation)},
+            "proposed_anchor_json": {"S": _canonical(proposed_anchor)},
+            "transition_version": {"N": "1"},
+        }
+        pointer_item = {
+            **pointer_key,
+            "status": {"S": "OPEN"},
+            "current_intent_id": {"S": intent_id},
+            "fence_counter": {"N": str(int(pointer.get("fence_counter", {}).get("N", "0")) + 1 if pointer else "1")},
+            "transition_version": {"N": str(int(pointer.get("transition_version", {}).get("N", "0")) + 1 if pointer else "1")},
+        }
+        intent_put = {"Put": {"TableName": self.intent_table, "Item": item, "ConditionExpression": "attribute_not_exists(store_id)"}}
+        pointer_put = {"Put": {"TableName": self.intent_table, "Item": pointer_item,
+            "ConditionExpression": "attribute_not_exists(store_id)" if not pointer else "#status = :terminal",
+            "ExpressionAttributeNames": {"#status": "status"} if pointer else {},
+            "ExpressionAttributeValues": {":terminal": {"S": pointer.get("status", {}).get("S")}} if pointer else {}}
+        check_anchor = {"ConditionCheck": {"TableName": self.anchor_table, "Key": self._anchor_key(store_id),
+            "ConditionExpression": "#generation = :expected",
+            "ExpressionAttributeNames": {"#generation": "generation"},
+            "ExpressionAttributeValues": {":expected": {"N": str(expected_generation)}}}}
+        self._transact([intent_put, pointer_put, check_anchor], token=f"open:{store_id}:{intent_id}")
+        return {"store_id": store_id, "intent_id": intent_id, "status": "OPEN", "expected_generation": expected_generation}
+
+    def _get_intent(self, store_id: str, intent_id: str) -> dict[str, Any]:
+        intent = self._read(self.intent_table, self._intent_key(store_id, intent_id))
+        if not intent:
+            raise IntentConflict("intent record does not exist")
+        return intent
+
+    def commit_intent(
+        self, *, store_id: str, intent_id: str, expected_generation: int, proof: dict[str, Any],
+    ) -> dict[str, Any]:
+        store_id, intent_id = _valid_id(store_id, "store ID"), _valid_id(intent_id, "intent ID")
+        proof_id = self._verify_proof(proof)
+        intent = self._get_intent(store_id, intent_id)
+        if intent.get("status", {}).get("S") == "COMMITTED":
+            if intent.get("commit_proof_id", {}).get("S") == proof_id:
+                return {"store_id": store_id, "intent_id": intent_id, "status": "COMMITTED", "proof_id": proof_id}
+            raise IntentConflict("conflicting commit replay")
+        if intent.get("status", {}).get("S") != "OPEN" or intent.get("expected_generation", {}).get("N") != str(expected_generation):
+            raise IntentConflict("intent is not open for this generation")
+        proposed = json.loads(intent["proposed_anchor_json"]["S"])
+        anchor_item = {
+            "store_id": {"S": store_id}, "generation": {"N": str(proposed["generation"])},
+            "anchor_json": {"S": _canonical(proposed)},
+        }
+        updated_intent = {**intent, "status": {"S": "COMMITTED"}, "commit_proof_id": {"S": proof_id},
+            "transition_version": {"N": str(int(intent["transition_version"]["N"]) + 1)}}
+        pointer = self._read(self.intent_table, self._intent_key(store_id, _CURRENT))
+        if not pointer or pointer.get("current_intent_id", {}).get("S") != intent_id:
+            raise IntentConflict("intent is no longer the current reservation")
+        updated_pointer = {**pointer, "status": {"S": "COMMITTED"}, "last_transition_proof_id": {"S": proof_id},
+            "transition_version": {"N": str(int(pointer["transition_version"]["N"]) + 1)}}
+        items = [
+            {"Put": {"TableName": self.anchor_table, "Item": anchor_item,
+                "ConditionExpression": "#generation = :expected",
+                "ExpressionAttributeNames": {"#generation": "generation"},
+                "ExpressionAttributeValues": {":expected": {"N": str(expected_generation)}}}},
+            {"Put": {"TableName": self.intent_table, "Item": updated_intent,
+                "ConditionExpression": "#status = :open AND #version = :version",
+                "ExpressionAttributeNames": {"#status": "status", "#version": "transition_version"},
+                "ExpressionAttributeValues": {":open": {"S": "OPEN"}, ":version": intent["transition_version"]}}},
+            {"Put": {"TableName": self.intent_table, "Item": updated_pointer,
+                "ConditionExpression": "#status = :open AND #current = :intent",
+                "ExpressionAttributeNames": {"#status": "status", "#current": "current_intent_id"},
+                "ExpressionAttributeValues": {":open": {"S": "OPEN"}, ":intent": {"S": intent_id}}}},
+        ]
+        self._transact(items, token=f"commit:{store_id}:{intent_id}:{proof_id}")
+        return {"store_id": store_id, "intent_id": intent_id, "status": "COMMITTED", "proof_id": proof_id}
+
+    def fence_intent(self, *, store_id: str, intent_id: str, proof: dict[str, Any]) -> dict[str, Any]:
+        store_id, intent_id = _valid_id(store_id, "store ID"), _valid_id(intent_id, "intent ID")
+        proof_id = self._verify_proof(proof)
+        intent = self._get_intent(store_id, intent_id)
+        if intent.get("status", {}).get("S") == "FENCED":
+            if intent.get("fence_proof_id", {}).get("S") == proof_id:
+                return {"store_id": store_id, "intent_id": intent_id, "status": "FENCED", "proof_id": proof_id}
+            raise IntentConflict("conflicting fence replay")
+        if intent.get("status", {}).get("S") != "OPEN":
+            raise IntentConflict("only open intents may be fenced")
+        pointer = self._read(self.intent_table, self._intent_key(store_id, _CURRENT))
+        if not pointer or pointer.get("current_intent_id", {}).get("S") != intent_id:
+            raise IntentConflict("intent is no longer current")
+        updated_intent = {**intent, "status": {"S": "FENCED"}, "fence_proof_id": {"S": proof_id},
+            "transition_version": {"N": str(int(intent["transition_version"]["N"]) + 1)}}
+        updated_pointer = {**pointer, "status": {"S": "FENCED"}, "last_transition_proof_id": {"S": proof_id},
+            "fence_counter": {"N": str(int(pointer["fence_counter"]["N"]) + 1)},
+            "transition_version": {"N": str(int(pointer["transition_version"]["N"]) + 1)}}
+        self._transact([
+            {"Put": {"TableName": self.intent_table, "Item": updated_intent,
+                "ConditionExpression": "#status = :open AND #version = :version",
+                "ExpressionAttributeNames": {"#status": "status", "#version": "transition_version"},
+                "ExpressionAttributeValues": {":open": {"S": "OPEN"}, ":version": intent["transition_version"]}}},
+            {"Put": {"TableName": self.intent_table, "Item": updated_pointer,
+                "ConditionExpression": "#status = :open AND #current = :intent",
+                "ExpressionAttributeNames": {"#status": "status", "#current": "current_intent_id"},
+                "ExpressionAttributeValues": {":open": {"S": "OPEN"}, ":intent": {"S": intent_id}}}},
+        ], token=f"fence:{store_id}:{intent_id}:{proof_id}")
+        return {"store_id": store_id, "intent_id": intent_id, "status": "FENCED", "proof_id": proof_id}
+
+    def abandon_intent(self, *, store_id: str, intent_id: str, proof: dict[str, Any]) -> dict[str, Any]:
+        store_id, intent_id = _valid_id(store_id, "store ID"), _valid_id(intent_id, "intent ID")
+        proof_id = self._verify_proof(proof)
+        intent = self._get_intent(store_id, intent_id)
+        if intent.get("status", {}).get("S") == "ABANDONED":
+            if intent.get("abandon_proof_id", {}).get("S") == proof_id:
+                return {"store_id": store_id, "intent_id": intent_id, "status": "ABANDONED", "proof_id": proof_id}
+            raise IntentConflict("conflicting abandon replay")
+        if intent.get("status", {}).get("S") != "FENCED" or not intent.get("fence_proof_id"):
+            raise IntentConflict("abandonment requires an already witnessed fence")
+        pointer = self._read(self.intent_table, self._intent_key(store_id, _CURRENT))
+        if not pointer or pointer.get("current_intent_id", {}).get("S") != intent_id or pointer.get("status", {}).get("S") != "FENCED":
+            raise IntentConflict("fenced intent is no longer current")
+        updated_intent = {**intent, "status": {"S": "ABANDONED"}, "abandon_proof_id": {"S": proof_id},
+            "transition_version": {"N": str(int(intent["transition_version"]["N"]) + 1)}}
+        updated_pointer = {**pointer, "status": {"S": "ABANDONED"}, "last_transition_proof_id": {"S": proof_id},
+            "transition_version": {"N": str(int(pointer["transition_version"]["N"]) + 1)}}
+        self._transact([
+            {"Put": {"TableName": self.intent_table, "Item": updated_intent,
+                "ConditionExpression": "#status = :fenced AND #version = :version",
+                "ExpressionAttributeNames": {"#status": "status", "#version": "transition_version"},
+                "ExpressionAttributeValues": {":fenced": {"S": "FENCED"}, ":version": intent["transition_version"]}}},
+            {"Put": {"TableName": self.intent_table, "Item": updated_pointer,
+                "ConditionExpression": "#status = :fenced AND #current = :intent",
+                "ExpressionAttributeNames": {"#status": "status", "#current": "current_intent_id"},
+                "ExpressionAttributeValues": {":fenced": {"S": "FENCED"}, ":intent": {"S": intent_id}}}},
+        ], token=f"abandon:{store_id}:{intent_id}:{proof_id}")
+        return {"store_id": store_id, "intent_id": intent_id, "status": "ABANDONED", "proof_id": proof_id}
