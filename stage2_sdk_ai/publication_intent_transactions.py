@@ -58,14 +58,20 @@ class IntentTransactionAdapter:
         intent_table: str,
         proof_verifier: Callable[[dict[str, Any]], bool],
         custodian_verifier: Callable[[dict[str, Any]], bool],
+        clock: Callable[[], int] = lambda: int(time.time()),
+        max_proof_age_seconds: int = 60,
     ):
         if not anchor_table or not intent_table or anchor_table == intent_table:
             raise IntentUnavailable("distinct anchor and intent tables are required")
         self.client = client
         self.anchor_table = anchor_table
         self.intent_table = intent_table
+        if proof_verifier is custodian_verifier:
+            raise IntentUnavailable("publisher and custodian verifiers must be distinct")
         self.proof_verifier = proof_verifier
         self.custodian_verifier = custodian_verifier
+        self.clock = clock
+        self.max_proof_age_seconds = max_proof_age_seconds
 
     @staticmethod
     def _anchor_key(store_id: str) -> dict[str, Any]:
@@ -85,8 +91,8 @@ class IntentTransactionAdapter:
     def _verify_proof(self, proof: dict[str, Any], expected_claims: dict[str, Any]) -> str:
         claims = proof.get("claims") if isinstance(proof, dict) else None
         required = {
-            "action", "store_id", "intent_id", "transition_version",
-            "fencing_token", "anchor_sha256", "proposed_anchor_sha256",
+            "action", "store_id", "intent_id", "expected_generation",
+            "transition_version", "fencing_token", "anchor_sha256", "proposed_anchor_sha256",
             "issued_at", "nonce",
         }
         if not isinstance(claims, dict) or set(claims) != required:
@@ -97,6 +103,8 @@ class IntentTransactionAdapter:
             isinstance(claims["issued_at"], bool)
             or not isinstance(claims["issued_at"], int)
             or claims["issued_at"] < 0
+            or claims["issued_at"] > self.clock()
+            or self.clock() - claims["issued_at"] > self.max_proof_age_seconds
             or not isinstance(claims["nonce"], str)
             or not _ID.fullmatch(claims["nonce"])
         ):
@@ -116,6 +124,7 @@ class IntentTransactionAdapter:
             "action": action,
             "store_id": intent["store_id"]["S"],
             "intent_id": intent["intent_id"]["S"],
+            "expected_generation": int(intent["expected_generation"]["N"]),
             "transition_version": int(intent["transition_version"]["N"]),
             "fencing_token": token,
             "anchor_sha256": hashlib.sha256(intent["expected_anchor_json"]["S"].encode()).hexdigest(),
