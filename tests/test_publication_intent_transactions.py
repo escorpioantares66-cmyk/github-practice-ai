@@ -1,0 +1,165 @@
+"""Test-first coverage for atomic publication-intent fencing."""
+from __future__ import annotations
+
+import copy
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from stage2_sdk_ai.publication_intent_transactions import (
+    IntentConflict, IntentTransactionAdapter, IntentUnavailable,
+)
+
+
+class DeterministicDynamo:
+    """Lock-serialized transaction model with no network/AWS calls."""
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.items = {}
+        self.transactions = []
+        self.fail_next_transaction = False
+
+    def get_item(self, *, TableName, Key, ConsistentRead=False):
+        assert ConsistentRead is True
+        with self.lock:
+            key = tuple((k, v["S"]) for k, v in sorted(Key.items()))
+            item = self.items.get((TableName, key))
+            return {"Item": copy.deepcopy(item)} if item else {}
+
+    def transact_write_items(self, *, TransactItems, ClientRequestToken=None):
+        with self.lock:
+            if self.fail_next_transaction:
+                self.fail_next_transaction = False
+                raise RuntimeError("injected transaction outage")
+            staged = []
+            for action in TransactItems:
+                op, spec = next(iter(action.items()))
+                table = spec["TableName"]
+                item = spec.get("Item") or spec.get("Key")
+                key = tuple((k, v["S"]) for k, v in sorted(
+                    {k: item[k] for k in ("store_id", "intent_id") if k in item}.items()
+                ))
+                old = self.items.get((table, key))
+                cond = spec.get("ConditionExpression", "")
+                values = spec.get("ExpressionAttributeValues", {})
+                names = spec.get("ExpressionAttributeNames", {})
+                if "attribute_not_exists" in cond and old is not None:
+                    raise IntentConflict("conditional transaction conflict")
+                if "#status = :open" in cond and (old is None or old.get(names.get("#status", "status")) != values[":open"]):
+                    raise IntentConflict("intent is not open")
+                if "#current = :intent" in cond and (old is None or old.get(names.get("#current", "current_intent_id")) != values[":intent"]):
+                    raise IntentConflict("current intent changed")
+                if "#generation = :expected" in cond and (old is None or old.get(names.get("#generation", "generation")) != values[":expected"]):
+                    raise IntentConflict("anchor generation changed")
+                staged.append((op, table, key, copy.deepcopy(item), spec))
+            for op, table, key, item, spec in staged:
+                if op == "Put":
+                    self.items[(table, key)] = item
+                elif op == "Delete":
+                    self.items.pop((table, key), None)
+                elif op == "Update":
+                    self.items[(table, key)] = copy.deepcopy(spec["_test_replacement"])
+            self.transactions.append(copy.deepcopy(TransactItems))
+            return {"ResponseMetadata": {"HTTPStatusCode": 200}}
+
+
+def make_adapter(client=None, *, proof_verifier=None, custodian=None):
+    client = client or DeterministicDynamo()
+    adapter = IntentTransactionAdapter(
+        client, anchor_table="anchor", intent_table="intents",
+        proof_verifier=proof_verifier or (lambda p: p.get("signature_valid") is True),
+        custodian_verifier=custodian or (lambda p: p.get("custodian_verified") is True),
+    )
+    return adapter, client
+
+
+def initial_anchor():
+    return {"store_id": "s1", "generation": 4, "anchor_json": "{\"generation\":4}"}
+
+
+def test_open_intent_atomically_reserves_current_intent():
+    adapter, client = make_adapter()
+    item = adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, proposed_anchor={"generation": 5})
+    assert item["status"] == "OPEN"
+    assert len(client.transactions) == 1 and len(client.transactions[0]) == 2
+
+
+def test_commit_atomically_updates_anchor_and_intent_state():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, proposed_anchor={"generation": 5})
+    result = adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof={"signature_valid": True, "custodian_verified": True})
+    assert result["status"] == "COMMITTED"
+    assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 5
+    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "COMMITTED"
+
+
+def test_commit_vs_fence_race_has_one_winner():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, proposed_anchor={"generation": 5})
+    barrier = threading.Barrier(2)
+    def run(fn):
+        barrier.wait()
+        try: return fn()
+        except IntentConflict: return "lost"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(run, lambda: adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof={"signature_valid": True, "custodian_verified": True}))
+        b = pool.submit(run, lambda: adapter.fence_intent(store_id="s1", intent_id="i1", proof={"signature_valid": True, "custodian_verified": True}))
+        outcomes = [a.result(), b.result()]
+    assert sum(x != "lost" for x in outcomes) == 1
+    status = client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"]
+    assert status in {"COMMITTED", "FENCED"}
+    if status == "FENCED": assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 4
+
+
+def test_delayed_commit_is_fenced_after_abandon_and_new_intent():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(store_id="s1", intent_id="old", expected_generation=4, proposed_anchor={"generation": 5})
+    proof = {"signature_valid": True, "custodian_verified": True, "proof_id": "fence-old"}
+    adapter.fence_intent(store_id="s1", intent_id="old", proof=proof)
+    adapter.abandon_intent(store_id="s1", intent_id="old", proof={"signature_valid": True, "custodian_verified": True, "proof_id": "abandon-old"})
+    adapter.open_intent(store_id="s1", intent_id="new", expected_generation=4, proposed_anchor={"generation": 5})
+    with pytest.raises(IntentConflict):
+        adapter.commit_intent(store_id="s1", intent_id="old", expected_generation=4, proof={"signature_valid": True, "custodian_verified": True})
+    assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 4
+
+
+def test_abandon_requires_custodian_witness_and_preserves_fenced_state():
+    adapter, client = make_adapter(custodian=lambda p: False)
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, proposed_anchor={"generation": 5})
+    adapter.fence_intent(store_id="s1", intent_id="i1", proof={"signature_valid": True, "custodian_verified": True})
+    with pytest.raises(IntentUnavailable):
+        adapter.abandon_intent(store_id="s1", intent_id="i1", proof={"signature_valid": True, "custodian_verified": False})
+    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "FENCED"
+
+
+@pytest.mark.parametrize("proof", [{}, {"signature_valid": False, "custodian_verified": True}, {"signature_valid": True, "custodian_verified": False}])
+def test_proof_validation_fails_closed(proof):
+    adapter, _ = make_adapter()
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, proposed_anchor={"generation": 5})
+    with pytest.raises(IntentUnavailable):
+        adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof)
+
+
+def test_transaction_outage_does_not_partially_commit():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, proposed_anchor={"generation": 5})
+    client.fail_next_transaction = True
+    with pytest.raises(IntentUnavailable):
+        adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof={"signature_valid": True, "custodian_verified": True})
+    assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 4
+    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "OPEN"
+
+
+def test_proof_replay_idempotent_and_conflicting_replay_rejected():
+    adapter, _ = make_adapter()
+    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, proposed_anchor={"generation": 5})
+    proof = {"signature_valid": True, "custodian_verified": True, "proof_id": "p1"}
+    first = adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof)
+    assert adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof) == first
+    with pytest.raises(IntentConflict):
+        adapter.fence_intent(store_id="s1", intent_id="i1", proof={**proof, "proof_id": "different"})
