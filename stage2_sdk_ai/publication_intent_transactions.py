@@ -1,13 +1,3 @@
-    def _verify_replay(self, proof: dict[str, Any], *, stored_proof_json: str | None, stored_proof_id: str | None) -> bool:  # noqa: E501
-        if not stored_proof_json or not stored_proof_id:
-            return False
-        if _canonical(proof) != stored_proof_json or _proof_id(proof) != stored_proof_id:
-            return False
-        try:
-            return self.proof_verifier(proof) is True and self.custodian_verifier(proof) is True
-        except Exception as exc:
-            raise IntentUnavailable("transition proof replay verification unavailable") from exc
-
 """Atomic publication-intent lifecycle transactions.
 
 This adapter uses DynamoDB TransactWriteItems for anchor advancement and intent
@@ -127,6 +117,22 @@ class IntentTransactionAdapter:
         if signature_ok is not True or custodian_ok is not True:
             raise IntentUnavailable("signed transition proof or custodian witness invalid")
         return _proof_id(proof)
+
+    def _verify_replay(
+        self, proof: dict[str, Any], *, stored_proof_json: str | None,
+        stored_proof_id: str | None,
+    ) -> bool:
+        if not stored_proof_json or not stored_proof_id:
+            return False
+        if _canonical(proof) != stored_proof_json or _proof_id(proof) != stored_proof_id:
+            return False
+        try:
+            return (
+                self.proof_verifier(proof) is True
+                and self.custodian_verifier(proof) is True
+            )
+        except Exception as exc:
+            raise IntentUnavailable("transition proof replay verification unavailable") from exc
 
     @staticmethod
     def _proof_claims(intent: dict[str, Any], *, action: str, token: int) -> dict[str, Any]:
@@ -402,13 +408,26 @@ class IntentTransactionAdapter:
     def abandon_intent(self, *, store_id: str, intent_id: str, proof: dict[str, Any]) -> dict[str, Any]:  # noqa: E501
         store_id, intent_id = _valid_id(store_id, "store ID"), _valid_id(intent_id, "intent ID")
         intent = self._get_intent(store_id, intent_id)
-        proof_id = self._verify_proof(proof, self._proof_claims(intent, action="abandon", token=int(intent["fenced_token"]["N"])))  # noqa: E501
-        if intent.get("status", {}).get("S") == "ABANDONED":
-            if intent.get("abandon_proof_id", {}).get("S") == proof_id:
-                return {"store_id": store_id, "intent_id": intent_id, "status": "ABANDONED", "proof_id": proof_id}  # noqa: E501
+        state = intent.get("status", {}).get("S")
+        if state == "ABANDONED":
+            proof_id = _proof_id(proof)
+            if self._verify_replay(
+                proof,
+                stored_proof_json=intent.get("transition_proof_json", {}).get("S"),
+                stored_proof_id=intent.get("abandon_proof_id", {}).get("S"),
+            ):
+                return {
+                    "store_id": store_id, "intent_id": intent_id,
+                    "status": "ABANDONED", "proof_id": proof_id,
+                }
             raise IntentConflict("conflicting abandon replay")
-        if intent.get("status", {}).get("S") != "FENCED" or not intent.get("fence_proof_id"):
+        if state != "FENCED" or not intent.get("fence_proof_id"):
             raise IntentConflict("abandonment requires an already witnessed fence")
+        proof_id = self._verify_proof(
+            proof, self._proof_claims(
+                intent, action="abandon", token=int(intent["fenced_token"]["N"])
+            )
+        )
         pointer = self._read(self.intent_table, self._intent_key(store_id, _CURRENT))
         if not pointer or pointer.get("current_intent_id", {}).get("S") != intent_id or pointer.get("status", {}).get("S") != "FENCED":  # noqa: E501
             raise IntentConflict("fenced intent is no longer current")
