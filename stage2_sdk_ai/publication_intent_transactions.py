@@ -176,12 +176,12 @@ class IntentTransactionAdapter:
             "store_id": {"S": store_id}, "generation": {"N": str(proposed["generation"])},
             "anchor_json": {"S": _canonical(proposed)},
         }
-        updated_intent = {**intent, "status": {"S": "COMMITTED"}, "commit_proof_id": {"S": proof_id},
+        updated_intent = {**intent, "status": {"S": "COMMITTED"}, "commit_proof_id": {"S": proof_id}, "transition_proof_json": {"S": _canonical(proof)},
             "transition_version": {"N": str(int(intent["transition_version"]["N"]) + 1)}}
         pointer = self._read(self.intent_table, self._intent_key(store_id, _CURRENT))
         if not pointer or pointer.get("current_intent_id", {}).get("S") != intent_id:
             raise IntentConflict("intent is no longer the current reservation")
-        updated_pointer = {**pointer, "status": {"S": "COMMITTED"}, "last_transition_proof_id": {"S": proof_id},
+        updated_pointer = {**pointer, "status": {"S": "COMMITTED"}, "last_transition_proof_id": {"S": proof_id}, "last_transition_proof_json": {"S": _canonical(proof)},
             "transition_version": {"N": str(int(pointer["transition_version"]["N"]) + 1)}}
         items = [
             {"Put": {"TableName": self.anchor_table, "Item": anchor_item,
@@ -213,7 +213,7 @@ class IntentTransactionAdapter:
         pointer = self._read(self.intent_table, self._intent_key(store_id, _CURRENT))
         if not pointer or pointer.get("current_intent_id", {}).get("S") != intent_id:
             raise IntentConflict("intent is no longer current")
-        updated_intent = {**intent, "status": {"S": "FENCED"}, "fence_proof_id": {"S": proof_id},
+        updated_intent = {**intent, "status": {"S": "FENCED"}, "fence_proof_id": {"S": proof_id}, "transition_proof_json": {"S": _canonical(proof)},
             "transition_version": {"N": str(int(intent["transition_version"]["N"]) + 1)}}
         updated_pointer = {**pointer, "status": {"S": "FENCED"}, "last_transition_proof_id": {"S": proof_id},
             "fence_counter": {"N": str(int(pointer["fence_counter"]["N"]) + 1)},
@@ -243,7 +243,7 @@ class IntentTransactionAdapter:
         pointer = self._read(self.intent_table, self._intent_key(store_id, _CURRENT))
         if not pointer or pointer.get("current_intent_id", {}).get("S") != intent_id or pointer.get("status", {}).get("S") != "FENCED":
             raise IntentConflict("fenced intent is no longer current")
-        updated_intent = {**intent, "status": {"S": "ABANDONED"}, "abandon_proof_id": {"S": proof_id},
+        updated_intent = {**intent, "status": {"S": "ABANDONED"}, "abandon_proof_id": {"S": proof_id}, "transition_proof_json": {"S": _canonical(proof)},
             "transition_version": {"N": str(int(intent["transition_version"]["N"]) + 1)}}
         updated_pointer = {**pointer, "status": {"S": "ABANDONED"}, "last_transition_proof_id": {"S": proof_id},
             "transition_version": {"N": str(int(pointer["transition_version"]["N"]) + 1)}}
