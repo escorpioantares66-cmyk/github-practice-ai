@@ -33,7 +33,7 @@ def _valid_id(value: Any, label: str) -> str:
 
 
 def _canonical(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)  # noqa: E501
 
 
 def _proof_id(proof: Any) -> str:
@@ -63,6 +63,13 @@ class IntentTransactionAdapter:
     ):
         if not anchor_table or not intent_table or anchor_table == intent_table:
             raise IntentUnavailable("distinct anchor and intent tables are required")
+        if (
+            isinstance(max_proof_age_seconds, bool)
+            or not isinstance(max_proof_age_seconds, int)
+            or max_proof_age_seconds <= 0
+            or not callable(clock)
+        ):
+            raise IntentUnavailable("proof clock and age bound must be valid")
         self.client = client
         self.anchor_table = anchor_table
         self.intent_table = intent_table
@@ -99,12 +106,18 @@ class IntentTransactionAdapter:
             raise IntentUnavailable("transition proof claims schema invalid")
         if any(claims.get(key) != value for key, value in expected_claims.items()):
             raise IntentUnavailable("transition proof scope or fencing token mismatch")
+        try:
+            now = self.clock()
+        except Exception as exc:
+            raise IntentUnavailable("trusted proof clock unavailable") from exc
         if (
-            isinstance(claims["issued_at"], bool)
+            isinstance(now, bool)
+            or not isinstance(now, int)
+            or isinstance(claims["issued_at"], bool)
             or not isinstance(claims["issued_at"], int)
             or claims["issued_at"] < 0
-            or claims["issued_at"] > self.clock()
-            or self.clock() - claims["issued_at"] > self.max_proof_age_seconds
+            or claims["issued_at"] > now
+            or now - claims["issued_at"] > self.max_proof_age_seconds
             or not isinstance(claims["nonce"], str)
             or not _ID.fullmatch(claims["nonce"])
         ):
