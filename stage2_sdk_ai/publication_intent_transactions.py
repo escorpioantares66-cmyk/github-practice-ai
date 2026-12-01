@@ -112,14 +112,14 @@ class IntentTransactionAdapter:
 
     def open_intent(
         self, *, store_id: str, intent_id: str, expected_generation: int,
-        expected_anchor: dict[str, Any],
+        expected_anchor_json: str,
         proposed_anchor: dict[str, Any],
     ) -> dict[str, Any]:
         store_id = _valid_id(store_id, "store ID")
         intent_id = _valid_id(intent_id, "intent ID")
         if intent_id == _CURRENT or isinstance(expected_generation, bool) or not isinstance(expected_generation, int) or expected_generation < 1:
             raise IntentUnavailable("invalid intent or expected generation")
-        if not isinstance(proposed_anchor, dict) or proposed_anchor.get("generation") != expected_generation + 1:
+        if not isinstance(expected_anchor_json, str) or not isinstance(proposed_anchor, dict) or proposed_anchor.get("generation") != expected_generation + 1:
             raise IntentUnavailable("proposed anchor generation must be exactly next")
         pointer_key = self._intent_key(store_id, _CURRENT)
         pointer = self._read(self.intent_table, pointer_key)
@@ -132,9 +132,9 @@ class IntentTransactionAdapter:
             **self._intent_key(store_id, intent_id),
             "status": {"S": "OPEN"},
             "expected_generation": {"N": str(expected_generation)},
-            "expected_anchor_json": {"S": _canonical(expected_anchor)},
+            "expected_anchor_json": {"S": expected_anchor_json},
             "proposed_anchor_json": {"S": _canonical(proposed_anchor)},
-            "transition_version": {"N": "1"},
+            "transition_version": {"N": "1"},\n            "fencing_token": {"N": str(int(pointer.get("fence_counter", {}).get("N", "0")) + 1 if pointer else "1")},
         }
         pointer_item = {
             **pointer_key,
@@ -146,12 +146,12 @@ class IntentTransactionAdapter:
         intent_put = {"Put": {"TableName": self.intent_table, "Item": item, "ConditionExpression": "attribute_not_exists(store_id)"}}
         pointer_put = {"Put": {"TableName": self.intent_table, "Item": pointer_item,
             "ConditionExpression": "attribute_not_exists(store_id)" if not pointer else "#status = :terminal",
-            "ExpressionAttributeNames": {"#status": "status"} if pointer else {},
-            "ExpressionAttributeValues": {":terminal": {"S": pointer.get("status", {}).get("S")}} if pointer else {}}
+            "ExpressionAttributeNames": {"#status": "status", "#version": "transition_version", "#counter": "fence_counter"} if pointer else {},
+            "ExpressionAttributeValues": {":terminal": {"S": pointer.get("status", {}).get("S")}, ":version": pointer.get("transition_version", {"N": "0"}), ":counter": pointer.get("fence_counter", {"N": "0")}} if pointer else {}}
         check_anchor = {"ConditionCheck": {"TableName": self.anchor_table, "Key": self._anchor_key(store_id),
             "ConditionExpression": "#generation = :expected AND #anchor = :expected_anchor",
             "ExpressionAttributeNames": {"#generation": "generation", "#anchor": "anchor_json"},
-            "ExpressionAttributeValues": {":expected": {"N": str(expected_generation)}, ":expected_anchor": {"S": _canonical(expected_anchor)}}}}
+            "ExpressionAttributeValues": {":expected": {"N": str(expected_generation)}, ":expected_anchor": {"S": expected_anchor_json}}}}
         self._transact([intent_put, pointer_put, check_anchor], token=f"open:{store_id}:{intent_id}")
         return {"store_id": store_id, "intent_id": intent_id, "status": "OPEN", "expected_generation": expected_generation}
 
@@ -195,9 +195,9 @@ class IntentTransactionAdapter:
                 "ExpressionAttributeNames": {"#status": "status", "#version": "transition_version"},
                 "ExpressionAttributeValues": {":open": {"S": "OPEN"}, ":version": intent["transition_version"]}}},
             {"Put": {"TableName": self.intent_table, "Item": updated_pointer,
-                "ConditionExpression": "#status = :open AND #current = :intent",
-                "ExpressionAttributeNames": {"#status": "status", "#current": "current_intent_id"},
-                "ExpressionAttributeValues": {":open": {"S": "OPEN"}, ":intent": {"S": intent_id}}}},
+                "ConditionExpression": "#status = :open AND #current = :intent AND #version = :version",
+                "ExpressionAttributeNames": {"#status": "status", "#current": "current_intent_id", "#version": "transition_version"},
+                "ExpressionAttributeValues": {":open": {"S": "OPEN"}, ":intent": {"S": intent_id}, ":version": pointer["transition_version"]}}}},
         ]
         self._transact(items, token=f"commit:{store_id}:{intent_id}:{proof_id}")
         return {"store_id": store_id, "intent_id": intent_id, "status": "COMMITTED", "proof_id": proof_id}
@@ -218,7 +218,7 @@ class IntentTransactionAdapter:
         updated_intent = {**intent, "status": {"S": "FENCED"}, "fence_proof_id": {"S": proof_id}, "transition_proof_json": {"S": _canonical(proof)},
             "transition_version": {"N": str(int(intent["transition_version"]["N"]) + 1)}}
         updated_pointer = {**pointer, "status": {"S": "FENCED"}, "last_transition_proof_id": {"S": proof_id},
-            "fence_counter": {"N": str(int(pointer["fence_counter"]["N"]) + 1)},
+            "fence_counter": {"N": str(int(pointer["fence_counter"]["N"]) + 1)},\n            "fenced_token": {"N": str(int(pointer["fence_counter"]["N"]) + 1)},
             "transition_version": {"N": str(int(pointer["transition_version"]["N"]) + 1)}}
         self._transact([
             {"Put": {"TableName": self.intent_table, "Item": updated_intent,
@@ -227,8 +227,8 @@ class IntentTransactionAdapter:
                 "ExpressionAttributeValues": {":open": {"S": "OPEN"}, ":version": intent["transition_version"]}}},
             {"Put": {"TableName": self.intent_table, "Item": updated_pointer,
                 "ConditionExpression": "#status = :open AND #current = :intent",
-                "ExpressionAttributeNames": {"#status": "status", "#current": "current_intent_id"},
-                "ExpressionAttributeValues": {":open": {"S": "OPEN"}, ":intent": {"S": intent_id}}}},
+                "ExpressionAttributeNames": {"#status": "status", "#current": "current_intent_id", "#version": "transition_version"},
+                "ExpressionAttributeValues": {":open": {"S": "OPEN"}, ":intent": {"S": intent_id}, ":version": pointer["transition_version"]}}}},
         ], token=f"fence:{store_id}:{intent_id}:{proof_id}")
         return {"store_id": store_id, "intent_id": intent_id, "status": "FENCED", "proof_id": proof_id}
 
