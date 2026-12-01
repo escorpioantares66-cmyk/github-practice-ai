@@ -6,7 +6,6 @@ or AWS-qualification claim.
 """
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import re
@@ -85,7 +84,25 @@ class IntentTransactionAdapter:
         except Exception as exc:
             raise IntentUnavailable("consistent intent/anchor read failed") from exc
 
-    def _verify_proof(self, proof: dict[str, Any]) -> str:
+    def _verify_proof(self, proof: dict[str, Any], expected_claims: dict[str, Any]) -> str:
+        claims = proof.get("claims") if isinstance(proof, dict) else None
+        required = {
+            "action", "store_id", "intent_id", "transition_version",
+            "fencing_token", "anchor_sha256", "proposed_anchor_sha256",
+            "issued_at", "nonce",
+        }
+        if not isinstance(claims, dict) or set(claims) != required:
+            raise IntentUnavailable("transition proof claims schema invalid")
+        if any(claims.get(key) != value for key, value in expected_claims.items()):
+            raise IntentUnavailable("transition proof scope or fencing token mismatch")
+        if (
+            isinstance(claims["issued_at"], bool)
+            or not isinstance(claims["issued_at"], int)
+            or claims["issued_at"] < 0
+            or not isinstance(claims["nonce"], str)
+            or not _ID.fullmatch(claims["nonce"])
+        ):
+            raise IntentUnavailable("transition proof freshness fields invalid")
         try:
             signature_ok = self.proof_verifier(proof)
             custodian_ok = self.custodian_verifier(proof)
@@ -94,6 +111,18 @@ class IntentTransactionAdapter:
         if signature_ok is not True or custodian_ok is not True:
             raise IntentUnavailable("signed transition proof or custodian witness invalid")
         return _proof_id(proof)
+
+    @staticmethod
+    def _proof_claims(intent: dict[str, Any], *, action: str, token: int) -> dict[str, Any]:
+        return {
+            "action": action,
+            "store_id": intent["store_id"]["S"],
+            "intent_id": intent["intent_id"]["S"],
+            "transition_version": int(intent["transition_version"]["N"]),
+            "fencing_token": token,
+            "anchor_sha256": hashlib.sha256(intent["expected_anchor_json"]["S"].encode()).hexdigest(),
+            "proposed_anchor_sha256": hashlib.sha256(intent["proposed_anchor_json"]["S"].encode()).hexdigest(),
+        }
 
     def _transact(self, items: list[dict[str, Any]], *, token: str) -> None:
         try:
