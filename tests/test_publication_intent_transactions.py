@@ -314,9 +314,9 @@ def test_fencing_token_is_never_reused_across_abandonment():
         expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
     )
     assert opened2["fencing_token"] == 3
-    assert opened2["fencing_token"] > client.items[
+    assert opened2["fencing_token"] > int(client.items[
         ("intents", (("intent_id", "first"), ("store_id", "s1")))
-    ]["fenced_token"]["N"]
+    ]["fenced_token"]["N"])
 
 
 def test_proof_claim_scope_and_freshness_are_enforced():
