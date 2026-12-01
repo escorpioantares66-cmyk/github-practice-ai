@@ -134,7 +134,8 @@ class IntentTransactionAdapter:
             "expected_generation": {"N": str(expected_generation)},
             "expected_anchor_json": {"S": expected_anchor_json},
             "proposed_anchor_json": {"S": _canonical(proposed_anchor)},
-            "transition_version": {"N": "1"},\n            "fencing_token": {"N": str(int(pointer.get("fence_counter", {}).get("N", "0")) + 1 if pointer else "1")},
+            "transition_version": {"N": "1"},
+            "fencing_token": {"N": str(int(pointer.get("fence_counter", {}).get("N", "0")) + 1 if pointer else "1")},
         }
         pointer_item = {
             **pointer_key,
@@ -145,7 +146,7 @@ class IntentTransactionAdapter:
         }
         intent_put = {"Put": {"TableName": self.intent_table, "Item": item, "ConditionExpression": "attribute_not_exists(store_id)"}}
         pointer_put = {"Put": {"TableName": self.intent_table, "Item": pointer_item,
-            "ConditionExpression": "attribute_not_exists(store_id)" if not pointer else "#status = :terminal",
+            "ConditionExpression": "attribute_not_exists(store_id)" if not pointer else "#status = :terminal AND #version = :version AND #counter = :counter",
             "ExpressionAttributeNames": {"#status": "status", "#version": "transition_version", "#counter": "fence_counter"} if pointer else {},
             "ExpressionAttributeValues": {":terminal": {"S": pointer.get("status", {}).get("S")}, ":version": pointer.get("transition_version", {"N": "0"}), ":counter": pointer.get("fence_counter", {"N": "0"})}} if pointer else {}}
         check_anchor = {"ConditionCheck": {"TableName": self.anchor_table, "Key": self._anchor_key(store_id),
@@ -218,7 +219,8 @@ class IntentTransactionAdapter:
         updated_intent = {**intent, "status": {"S": "FENCED"}, "fence_proof_id": {"S": proof_id}, "transition_proof_json": {"S": _canonical(proof)}, "fenced_token": {"N": str(int(pointer["fence_counter"]["N"]) + 1)},
             "transition_version": {"N": str(int(intent["transition_version"]["N"]) + 1)}}
         updated_pointer = {**pointer, "status": {"S": "FENCED"}, "last_transition_proof_id": {"S": proof_id},
-            "fence_counter": {"N": str(int(pointer["fence_counter"]["N"]) + 1)},\n            "fenced_token": {"N": str(int(pointer["fence_counter"]["N"]) + 1)},
+            "fence_counter": {"N": str(int(pointer["fence_counter"]["N"]) + 1)},
+            "fenced_token": {"N": str(int(pointer["fence_counter"]["N"]) + 1)},
             "transition_version": {"N": str(int(pointer["transition_version"]["N"]) + 1)}}
         self._transact([
             {"Put": {"TableName": self.intent_table, "Item": updated_intent,
@@ -256,7 +258,7 @@ class IntentTransactionAdapter:
                 "ExpressionAttributeValues": {":fenced": {"S": "FENCED"}, ":version": intent["transition_version"]}}},
             {"Put": {"TableName": self.intent_table, "Item": updated_pointer,
                 "ConditionExpression": "#status = :fenced AND #current = :intent AND #version = :version",
-                "ExpressionAttributeNames": {"#status": "status", "#current": "current_intent_id"},
-                "ExpressionAttributeValues": {":fenced": {"S": "FENCED"}, ":intent": {"S": intent_id}}}},
+                "ExpressionAttributeNames": {"#status": "status", "#current": "current_intent_id", "#version": "transition_version"},
+                "ExpressionAttributeValues": {":fenced": {"S": "FENCED"}, ":intent": {"S": intent_id}, ":version": pointer["transition_version"]}}}},
         ], token=f"abandon:{store_id}:{intent_id}:{proof_id}")
         return {"store_id": store_id, "intent_id": intent_id, "status": "ABANDONED", "proof_id": proof_id}
