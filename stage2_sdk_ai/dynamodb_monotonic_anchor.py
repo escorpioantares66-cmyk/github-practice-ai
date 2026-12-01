@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any
+from typing import Any, Callable
 
 from .publication_intent_transactions import IntentTransactionAdapter
 from .external_monotonic_anchor import (
@@ -121,7 +121,7 @@ class DynamoDBAnchorStore:
         store_id: str,
         candidate_checkpoint: Any,
         intent_id: str | None = None,
-        transition_proof: dict[str, Any] | None = None,
+        transition_proof_factory: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Advance only through a signed publication intent transaction."""
         self._require_candidate_pin(new_floor)
@@ -143,20 +143,26 @@ class DynamoDBAnchorStore:
         adapter = self._intent_adapter()
         if not isinstance(intent_id, str) or not intent_id:
             raise MonotonicAnchorUnavailable("publication intent ID is required")
-        if not isinstance(transition_proof, dict):
-            raise MonotonicAnchorUnavailable("signed transition proof is required")
+        if not callable(transition_proof_factory):
+            raise MonotonicAnchorUnavailable("signed transition proof factory is required")
         current_item = self.client.get_item(
             TableName=self.table_name, Key={"store_id": {"S": store_id}},
             ConsistentRead=True,
         ).get("Item")
         if not current_item or not isinstance(current_item.get("anchor_json", {}).get("S"), str):
             raise MonotonicAnchorUnavailable("current anchor payload unavailable")
-        adapter.open_intent(
+        reservation = adapter.open_intent(
             store_id=store_id, intent_id=intent_id,
             expected_generation=current["generation"],
             expected_anchor_json=current_item["anchor_json"]["S"],
             proposed_anchor=validated,
         )
+        try:
+            transition_proof = transition_proof_factory(reservation)
+        except Exception as exc:
+            # Leave the durable OPEN reservation blocking other writers.
+            # Recovery/fencing must be explicit; do not auto-abandon.
+            raise MonotonicAnchorUnavailable("transition proof issuance failed; intent remains open") from exc
         adapter.commit_intent(
             store_id=store_id, intent_id=intent_id,
             expected_generation=current["generation"], proof=transition_proof,
