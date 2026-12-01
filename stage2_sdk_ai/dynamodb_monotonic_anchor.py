@@ -9,6 +9,7 @@ import json
 import os
 from typing import Any
 
+from .publication_intent_transactions import IntentTransactionAdapter
 from .external_monotonic_anchor import (
     MonotonicAnchorUnavailable,
     build_anchor,
@@ -18,12 +19,18 @@ from .external_monotonic_anchor import (
 
 TABLE_ENV = "AGENT_SANDBOX_AUDIT_ANCHOR_DYNAMODB_TABLE"
 REGION_ENV = "AGENT_SANDBOX_AUDIT_ANCHOR_AWS_REGION"
+INTENT_TABLE_ENV = "AGENT_SANDBOX_AUDIT_PUBLICATION_INTENT_DYNAMODB_TABLE"
 
 
 class DynamoDBAnchorStore:
     """Strongly-consistent reader and conditional-CAS publisher."""
 
-    def __init__(self, client: Any | None = None, *, table_name: str | None = None):
+    def __init__(
+        self, client: Any | None = None, *, table_name: str | None = None,
+        intent_table_name: str | None = None,
+        transition_proof_verifier: Any | None = None,
+        custodian_proof_verifier: Any | None = None,
+    ):
         self.table_name = table_name or os.getenv(TABLE_ENV, "").strip()
         if not self.table_name:
             raise MonotonicAnchorUnavailable("independent anchor table is not configured")
@@ -41,6 +48,9 @@ class DynamoDBAnchorStore:
             )
             client = boto3.client("dynamodb", region_name=region)
         self.client = client
+        self.intent_table_name = intent_table_name or os.getenv(INTENT_TABLE_ENV, "").strip()
+        self.transition_proof_verifier = transition_proof_verifier
+        self.custodian_proof_verifier = custodian_proof_verifier
 
     def read(self, *, store_id: str) -> dict[str, Any]:
         try:
@@ -110,8 +120,10 @@ class DynamoDBAnchorStore:
         authority: str,
         store_id: str,
         candidate_checkpoint: Any,
+        intent_id: str | None = None,
+        transition_proof: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Atomic payload-and-generation CAS; stale state is rejected."""
+        """Advance only through a signed publication intent transaction."""
         self._require_candidate_pin(new_floor)
         live = self.read(store_id=store_id)
         if live != current:
@@ -126,29 +138,46 @@ class DynamoDBAnchorStore:
             current, proposed, authority=authority, store_id=store_id,
             candidate_checkpoint=candidate_checkpoint,
         )
-        try:
-            self.client.put_item(
-                TableName=self.table_name,
-                Item={
-                    "store_id": {"S": store_id},
-                    "generation": {"N": str(validated["generation"])},
-                    "anchor_json": {
-                        "S": json.dumps(validated, sort_keys=True, separators=(",", ":"))
-                    },
-                },
-                ConditionExpression="generation = :expected AND anchor_json = :current_anchor",
-                ExpressionAttributeValues={
-                    ":expected": {"N": str(current["generation"])},
-                    ":current_anchor": {
-                        "S": json.dumps(current, sort_keys=True, separators=(",", ":"))
-                    },
-                },
-            )
-        except Exception as exc:
-            raise MonotonicAnchorUnavailable(
-                "anchor CAS advancement rejected or failed"
-            ) from exc
+        # Direct conditional PutItem is retired. Advancement must use the
+        # transaction adapter so no publisher can bypass the intent fence.
+        adapter = self._intent_adapter()
+        if not isinstance(intent_id, str) or not intent_id:
+            raise MonotonicAnchorUnavailable("publication intent ID is required")
+        if not isinstance(transition_proof, dict):
+            raise MonotonicAnchorUnavailable("signed transition proof is required")
+        current_item = self.client.get_item(
+            TableName=self.table_name, Key={"store_id": {"S": store_id}},
+            ConsistentRead=True,
+        ).get("Item")
+        if not current_item or not isinstance(current_item.get("anchor_json", {}).get("S"), str):
+            raise MonotonicAnchorUnavailable("current anchor payload unavailable")
+        adapter.open_intent(
+            store_id=store_id, intent_id=intent_id,
+            expected_generation=current["generation"],
+            expected_anchor_json=current_item["anchor_json"]["S"],
+            proposed_anchor=validated,
+        )
+        adapter.commit_intent(
+            store_id=store_id, intent_id=intent_id,
+            expected_generation=current["generation"], proof=transition_proof,
+        )
         return validated
+
+    def _intent_adapter(self) -> IntentTransactionAdapter:
+        if (
+            not self.intent_table_name
+            or not callable(self.transition_proof_verifier)
+            or not callable(self.custodian_proof_verifier)
+        ):
+            raise MonotonicAnchorUnavailable(
+                "atomic intent table and independent proof verifiers must be configured"
+            )
+        return IntentTransactionAdapter(
+            self.client, anchor_table=self.table_name,
+            intent_table=self.intent_table_name,
+            proof_verifier=self.transition_proof_verifier,
+            custodian_verifier=self.custodian_proof_verifier,
+        )
 
 
 def get_configured_anchor_store(client: Any | None = None) -> DynamoDBAnchorStore:
