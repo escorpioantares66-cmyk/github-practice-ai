@@ -175,7 +175,7 @@ def test_delayed_commit_is_fenced_after_abandon_and_new_intent():
     adapter.abandon_intent(store_id="s1", intent_id="old", proof=proof_for(client, "old", "abandon", proof_id="abandon-old"))  # noqa: E501
     adapter.open_intent(store_id="s1", intent_id="new", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     with pytest.raises(IntentConflict):
-        adapter.commit_intent(store_id="s1", intent_id="old", expected_generation=4, proof=proof_for(client, "old", "commit"))  # noqa: E501
+        adapter.commit_intent(store_id="s1", intent_id="old", expected_generation=4, proof=proof_for(client, "old", "commit", token=1))  # noqa: E501
     assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == 4
 
 
@@ -267,3 +267,45 @@ def test_abandon_recovers_after_transaction_response_loss():
     client.fail_after_transaction = True
     result = adapter.abandon_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "abandon"))  # noqa: E501
     assert result["status"] == "ABANDONED"
+
+
+def test_fencing_token_is_never_reused_across_abandonment():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    opened1 = adapter.open_intent(
+        store_id="s1", intent_id="first", expected_generation=4,
+        expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
+    )
+    assert opened1["fencing_token"] == 1
+    adapter.fence_intent(
+        store_id="s1", intent_id="first", proof=proof_for(client, "first", "fence")
+    )
+    abandoned = adapter.abandon_intent(
+        store_id="s1", intent_id="first", proof=proof_for(client, "first", "abandon")
+    )
+    assert abandoned["status"] == "ABANDONED"
+    opened2 = adapter.open_intent(
+        store_id="s1", intent_id="second", expected_generation=4,
+        expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
+    )
+    assert opened2["fencing_token"] == 3
+    assert opened2["fencing_token"] > client.items[
+        ("intents", (("intent_id", "first"), ("store_id", "s1")))
+    ]["fenced_token"]["N"]
+
+
+def test_proof_claim_scope_and_freshness_are_enforced():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(
+        store_id="s1", intent_id="i1", expected_generation=4,
+        expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
+    )
+    proof = proof_for(client, "i1", "fence")
+    proof["claims"]["action"] = "commit"
+    with pytest.raises(IntentUnavailable, match="scope"):
+        adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof)
+    proof = proof_for(client, "i1", "fence")
+    proof["claims"]["issued_at"] = 0
+    with pytest.raises(IntentUnavailable, match="freshness"):
+        adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof)
