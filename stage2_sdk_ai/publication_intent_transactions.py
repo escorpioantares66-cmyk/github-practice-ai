@@ -112,6 +112,7 @@ class IntentTransactionAdapter:
 
     def open_intent(
         self, *, store_id: str, intent_id: str, expected_generation: int,
+        expected_anchor: dict[str, Any],
         proposed_anchor: dict[str, Any],
     ) -> dict[str, Any]:
         store_id = _valid_id(store_id, "store ID")
@@ -131,6 +132,7 @@ class IntentTransactionAdapter:
             **self._intent_key(store_id, intent_id),
             "status": {"S": "OPEN"},
             "expected_generation": {"N": str(expected_generation)},
+            "expected_anchor_json": {"S": _canonical(expected_anchor)},
             "proposed_anchor_json": {"S": _canonical(proposed_anchor)},
             "transition_version": {"N": "1"},
         }
@@ -147,9 +149,9 @@ class IntentTransactionAdapter:
             "ExpressionAttributeNames": {"#status": "status"} if pointer else {},
             "ExpressionAttributeValues": {":terminal": {"S": pointer.get("status", {}).get("S")}} if pointer else {}}
         check_anchor = {"ConditionCheck": {"TableName": self.anchor_table, "Key": self._anchor_key(store_id),
-            "ConditionExpression": "#generation = :expected",
-            "ExpressionAttributeNames": {"#generation": "generation"},
-            "ExpressionAttributeValues": {":expected": {"N": str(expected_generation)}}}}
+            "ConditionExpression": "#generation = :expected AND #anchor = :expected_anchor",
+            "ExpressionAttributeNames": {"#generation": "generation", "#anchor": "anchor_json"},
+            "ExpressionAttributeValues": {":expected": {"N": str(expected_generation)}, ":expected_anchor": {"S": _canonical(expected_anchor)}}}}
         self._transact([intent_put, pointer_put, check_anchor], token=f"open:{store_id}:{intent_id}")
         return {"store_id": store_id, "intent_id": intent_id, "status": "OPEN", "expected_generation": expected_generation}
 
@@ -185,9 +187,9 @@ class IntentTransactionAdapter:
             "transition_version": {"N": str(int(pointer["transition_version"]["N"]) + 1)}}
         items = [
             {"Put": {"TableName": self.anchor_table, "Item": anchor_item,
-                "ConditionExpression": "#generation = :expected",
-                "ExpressionAttributeNames": {"#generation": "generation"},
-                "ExpressionAttributeValues": {":expected": {"N": str(expected_generation)}}}},
+                "ConditionExpression": "#generation = :expected AND #anchor = :expected_anchor",
+                "ExpressionAttributeNames": {"#generation": "generation", "#anchor": "anchor_json"},
+                "ExpressionAttributeValues": {":expected": {"N": str(expected_generation)}, ":expected_anchor": intent["expected_anchor_json"]}}}},
             {"Put": {"TableName": self.intent_table, "Item": updated_intent,
                 "ConditionExpression": "#status = :open AND #version = :version",
                 "ExpressionAttributeNames": {"#status": "status", "#version": "transition_version"},
