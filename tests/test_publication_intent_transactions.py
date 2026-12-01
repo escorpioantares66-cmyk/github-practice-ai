@@ -151,7 +151,7 @@ def test_open_intent_atomically_reserves_current_intent():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
     item = adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
-    assert item["status"] == {"S": "OPEN"}
+    assert item["status"] == "OPEN"
     assert len(client.transactions) == 1 and len(client.transactions[0]) == 3
 
 
@@ -160,9 +160,9 @@ def test_commit_atomically_updates_anchor_and_intent_state():
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
     adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     result = adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))  # noqa: E501
-    assert result["status"] == {"S": "COMMITTED"}
+    assert result["status"] == "COMMITTED"
     assert client.items[("anchor", (("store_id", "s1"),))]["generation"]["N"] == "5"
-    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "COMMITTED"  # noqa: E501
+    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == {"S": "COMMITTED"}  # noqa: E501
 
 
 def test_commit_vs_fence_race_has_one_winner():
@@ -184,8 +184,8 @@ def test_commit_vs_fence_race_has_one_winner():
         outcomes = [a.result(), b.result()]
     assert sum(x != "lost" for x in outcomes) == 1
     status = client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"]
-    assert status in {"COMMITTED", "FENCED"}
-    if status == "FENCED":
+    assert status["S"] in {"COMMITTED", "FENCED"}
+    if status["S"] == "FENCED":
         assert client.items[("anchor", (("store_id", "s1"),))]["generation"]["N"] == "4"
 
 
@@ -229,7 +229,7 @@ def test_transaction_outage_does_not_partially_commit():
     with pytest.raises(IntentUnavailable):
         adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))  # noqa: E501
     assert client.items[("anchor", (("store_id", "s1"),))]["generation"]["N"] == "4"
-    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == "OPEN"
+    assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == {"S": "OPEN"}  # noqa: E501
 
 
 def test_proof_replay_idempotent_and_conflicting_replay_rejected():
