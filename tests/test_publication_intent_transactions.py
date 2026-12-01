@@ -137,7 +137,7 @@ def test_delayed_commit_is_fenced_after_abandon_and_new_intent():
 
 
 def test_abandon_requires_custodian_witness_and_preserves_fenced_state():
-    adapter, client = make_adapter(custodian=lambda p: False)
+    adapter, client = make_adapter(custodian=lambda p: p.get("custodian_verified") is True)
     adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, proposed_anchor={"generation": 5})
     adapter.fence_intent(store_id="s1", intent_id="i1", proof={"signature_valid": True, "custodian_verified": True})
     with pytest.raises(IntentUnavailable):
