@@ -31,6 +31,17 @@ class DeterministicDynamo:
             item = self.items.get((TableName, key))
             return {"Item": copy.deepcopy(item)} if item else {}
 
+    def put_item(self, *, TableName, Item, ConditionExpression=None):
+        with self.lock:
+            key = tuple((k, v["S"]) for k, v in sorted(
+                {k: Item[k] for k in ("store_id", "intent_id") if k in Item}.items()
+            ))
+            if ConditionExpression and "attribute_not_exists" in ConditionExpression:
+                if (TableName, key) in self.items:
+                    raise IntentConflict("conditional put conflict")
+            self.items[(TableName, key)] = copy.deepcopy(Item)
+            return {"ResponseMetadata": {"HTTPStatusCode": 200}}
+
     def transact_write_items(self, *, TransactItems, ClientRequestToken=None):
         with self.lock:
             if self.fail_next_transaction:
@@ -314,3 +325,61 @@ def test_proof_claim_scope_and_freshness_are_enforced():
     proof["claims"]["issued_at"] = 0
     with pytest.raises(IntentUnavailable, match="freshness"):
         adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof)
+
+
+def test_anchor_store_advance_uses_reserved_token_and_atomic_transaction(monkeypatch):
+    from stage2_sdk_ai import audit_checkpoint_integrity as integrity
+    from stage2_sdk_ai.dynamodb_monotonic_anchor import DynamoDBAnchorStore
+
+    monkeypatch.setattr(integrity, "verify_checkpoint", lambda *args, **kwargs: {"valid": True})
+    floor0 = {
+        "authority": "sandbox", "store_id": "s1", "sequence": 0,
+        "head_hash": "0" * 64, "legacy_entries": 0, "created_at": 100,
+        "checkpoint_id": "a" * 32, "candidate_version_id": "v0",
+        "candidate_checkpoint_id": "a" * 32, "candidate_sequence": 0,
+        "candidate_head_hash": "0" * 64, "candidate_created_at": 100,
+        "candidate_legacy_entries": 0,
+    }
+    def envelope(floor):
+        return {
+            "format_version": integrity.CHECKPOINT_FORMAT_VERSION,
+            "authority": floor["authority"], "store_id": floor["store_id"],
+            "sequence": floor["candidate_sequence"], "head_hash": floor["candidate_head_hash"],
+            "legacy_entries": floor["candidate_legacy_entries"],
+            "created_at": floor["candidate_created_at"],
+            "checkpoint_id": floor["candidate_checkpoint_id"],
+        }
+    floor1 = {
+        **floor0, "sequence": 1, "head_hash": "1" * 64, "created_at": 101,
+        "checkpoint_id": "b" * 32, "candidate_version_id": "v1",
+        "candidate_checkpoint_id": "b" * 32, "candidate_sequence": 1,
+        "candidate_head_hash": "1" * 64, "candidate_created_at": 101,
+    }
+    client = DeterministicDynamo()
+    store = DynamoDBAnchorStore(
+        client, table_name="anchor", intent_table_name="intents",
+        transition_proof_verifier=lambda proof: proof.get("signature_valid") is True,
+        custodian_proof_verifier=lambda proof: proof.get("custodian_verified") is True,
+    )
+    current = store.bootstrap(
+        floor0, authority="sandbox", store_id="s1", candidate_checkpoint=envelope(floor0)
+    )
+    def issue(reservation):
+        claims = {
+            "action": "commit", "store_id": "s1", "intent_id": "intent-1",
+            "expected_generation": 1, "transition_version": reservation["transition_version"],
+            "fencing_token": reservation["fencing_token"],
+            "anchor_sha256": reservation["anchor_sha256"],
+            "proposed_anchor_sha256": reservation["proposed_anchor_sha256"],
+            "issued_at": 100, "nonce": "commit-proof-1",
+        }
+        return {"claims": claims, "signature_valid": True, "custodian_verified": True}
+    advanced = store.advance(
+        current, floor1, authority="sandbox", store_id="s1",
+        candidate_checkpoint=envelope(floor1), intent_id="intent-1",
+        transition_proof_factory=issue,
+    )
+    assert advanced["generation"] == 2
+    assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == {"N": "2"}
+    assert client.items[("intents", (("intent_id", "intent-1"), ("store_id", "s1")))]["status"] == {"S": "COMMITTED"}  # noqa: E501
+    assert len(client.transactions) == 2
