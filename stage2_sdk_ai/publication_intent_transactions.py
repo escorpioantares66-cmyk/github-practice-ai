@@ -189,7 +189,7 @@ class IntentTransactionAdapter:
             {"Put": {"TableName": self.anchor_table, "Item": anchor_item,
                 "ConditionExpression": "#generation = :expected AND #anchor = :expected_anchor",
                 "ExpressionAttributeNames": {"#generation": "generation", "#anchor": "anchor_json"},
-                "ExpressionAttributeValues": {":expected": {"N": str(expected_generation)}, ":expected_anchor": intent["expected_anchor_json"]}}}},
+                "ExpressionAttributeValues": {":expected": {"N": str(expected_generation)}, ":expected_anchor": intent["expected_anchor_json"]}}},
             {"Put": {"TableName": self.intent_table, "Item": updated_intent,
                 "ConditionExpression": "#status = :open AND #version = :version",
                 "ExpressionAttributeNames": {"#status": "status", "#version": "transition_version"},
