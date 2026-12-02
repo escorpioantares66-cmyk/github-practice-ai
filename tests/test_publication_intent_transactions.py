@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+from pathlib import Path
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -392,3 +393,109 @@ def test_anchor_store_advance_uses_reserved_token_and_atomic_transaction(monkeyp
     assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == {"N": "2"}
     assert client.items[("intents", (("intent_id", "intent-1"), ("store_id", "s1")))]["status"] == {"S": "COMMITTED"}  # noqa: E501
     assert len(client.transactions) == 2
+
+
+
+def test_concurrent_open_intents_reserve_one_current_slot_and_token():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    barrier = threading.Barrier(2)
+
+    def reserve(intent_id):
+        barrier.wait()
+        try:
+            return adapter.open_intent(
+                store_id="s1", intent_id=intent_id, expected_generation=4,
+                expected_anchor_json='{"generation":4}',
+                proposed_anchor={"generation":5},
+            )
+        except IntentConflict:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(reserve, ("intent-a", "intent-b")))
+
+    winners = [item for item in outcomes if item is not None]
+    assert len(winners) == 1
+    assert len(client.transactions) == 1
+    pointer = client.items[("intents", (("intent_id", "__CURRENT__"), ("store_id", "s1")))]
+    assert pointer["status"] == {"S": "OPEN"}
+    assert pointer["current_intent_id"]["S"] == winners[0]["intent_id"]
+    assert pointer["fence_counter"]["N"] == "1"
+
+
+def test_open_recovery_is_durable_beyond_client_request_token_window():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    client.fail_after_transaction = True
+
+    first = adapter.open_intent(
+        store_id="s1", intent_id="stable-operation", expected_generation=4,
+        expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
+    )
+    assert first["status"] == "OPEN"
+    transaction_count = len(client.transactions)
+
+    # A later invocation (including one outside DynamoDB's 10-minute
+    # ClientRequestToken window) must reconcile the durable row before writing.
+    second = adapter.open_intent(
+        store_id="s1", intent_id="stable-operation", expected_generation=4,
+        expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
+    )
+    assert second == first
+    assert len(client.transactions) == transaction_count
+
+
+def test_open_recovery_fails_closed_if_same_intent_is_no_longer_open():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(
+        store_id="s1", intent_id="stable-operation", expected_generation=4,
+        expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
+    )
+    pointer_key = ("intents", (("intent_id", "__CURRENT__"), ("store_id", "s1")))
+    client.items[pointer_key]["status"] = {"S": "FENCED"}
+    with pytest.raises(IntentConflict, match="no longer open"):
+        adapter.open_intent(
+            store_id="s1", intent_id="stable-operation", expected_generation=4,
+            expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
+        )
+
+
+@pytest.mark.parametrize(
+    ("claim", "value"),
+    [("fencing_token", 999), ("transition_version", 999)],
+)
+def test_proof_rejects_fencing_token_and_transition_version_mismatch(claim, value):
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(
+        store_id="s1", intent_id="i1", expected_generation=4,
+        expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
+    )
+    proof = proof_for(client, "i1", "fence")
+    proof["claims"][claim] = value
+    with pytest.raises(IntentUnavailable, match="scope or fencing token mismatch"):
+        adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof)
+
+
+def test_runtime_policy_template_denies_direct_mutations_on_both_tables():
+    policy_path = (
+        Path(__file__).parents[1]
+        / "infra"
+        / "monotonic-anchor"
+        / "publication-intent-runtime-policy.yaml"
+    )
+    policy = policy_path.read_text(encoding="utf-8")
+    assert "dynamodb:GetItem" in policy
+    assert "dynamodb:TransactWriteItems" in policy
+    deny_block = policy.split("Sid: DenyNonTransactionalMutation", 1)[1]
+    for action in (
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:BatchWriteItem",
+    ):
+        assert action in deny_block
+    assert "AnchorTableArn" in deny_block
+    assert "IntentTableArn" in deny_block
