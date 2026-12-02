@@ -718,6 +718,7 @@ def test_valid_trusted_floor_has_no_intrinsic_rollback_freshness(monkeypatch):
         "candidate_sequence": 0,
         "candidate_head_hash": "0" * 64,
         "candidate_created_at": 123.0,
+        "candidate_legacy_entries": 0,
     }
 
     accepted = audit_checkpoint_integrity.validate_trusted_checkpoint_floor(

@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, security/approval-f01-f02-remediation, security/f03-atomic-intent-fencing]
 
 permissions:
   contents: read

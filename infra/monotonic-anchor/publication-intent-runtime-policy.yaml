@@ -1,0 +1,44 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Least-privilege runtime policy for atomic publication intent and anchor advancement. Attach only to the publisher runtime role; genesis bootstrap uses a separate role.
+Parameters:
+  AnchorTableArn:
+    Type: String
+    Description: ARN of the monotonic anchor table
+  IntentTableArn:
+    Type: String
+    Description: ARN of the publication intent table
+Resources:
+  PublicationIntentRuntimePolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Reads anchor/intent records and advances only via DynamoDB transactions; denies direct row mutation.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ConsistentReads
+            Effect: Allow
+            Action:
+              - dynamodb:GetItem
+            Resource:
+              - !Ref AnchorTableArn
+              - !Ref IntentTableArn
+          - Sid: AtomicLifecycleTransactions
+            Effect: Allow
+            Action:
+              - dynamodb:TransactWriteItems
+            Resource:
+              - !Ref AnchorTableArn
+              - !Ref IntentTableArn
+          - Sid: DenyNonTransactionalMutation
+            Effect: Deny
+            Action:
+              - dynamodb:PutItem
+              - dynamodb:UpdateItem
+              - dynamodb:DeleteItem
+              - dynamodb:BatchWriteItem
+            Resource:
+              - !Ref AnchorTableArn
+              - !Ref IntentTableArn
+Outputs:
+  RuntimePolicyArn:
+    Value: !Ref PublicationIntentRuntimePolicy
