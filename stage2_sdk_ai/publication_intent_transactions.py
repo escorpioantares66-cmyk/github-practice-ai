@@ -161,6 +161,10 @@ class IntentTransactionAdapter:
         }
 
     def _transact(self, items: list[dict[str, Any]], *, token: str) -> None:
+        # ClientRequestToken is only DynamoDB's short-lived (10-minute)
+        # duplicate-request guard. It is not durable idempotency. This method
+        # never retries a transaction: callers reconcile authoritative state
+        # with strongly consistent reads before any subsequent attempt.
         try:
             self.client.transact_write_items(
                 TransactItems=items,
@@ -193,6 +197,43 @@ class IntentTransactionAdapter:
         if not isinstance(expected_anchor_json, str) or not isinstance(proposed_anchor, dict) or proposed_anchor.get("generation") != expected_generation + 1:  # noqa: E501
             raise IntentUnavailable("proposed anchor generation must be exactly next")
         pointer_key = self._intent_key(store_id, _CURRENT)
+        proposed_anchor_json = _canonical(proposed_anchor)
+
+        # A repeated caller must reconcile the durable intent before issuing
+        # another transaction. This remains safe beyond DynamoDB's
+        # ClientRequestToken idempotency window because the intent row is the
+        # durable operation identity, not the request token.
+        existing = self._read(self.intent_table, self._intent_key(store_id, intent_id))
+        if existing is not None:
+            same_request = (
+                existing.get("expected_generation", {}).get("N") == str(expected_generation)
+                and existing.get("expected_anchor_json", {}).get("S") == expected_anchor_json
+                and existing.get("proposed_anchor_json", {}).get("S") == proposed_anchor_json
+            )
+            current = self._read(self.intent_table, pointer_key)
+            if (
+                same_request
+                and existing.get("status", {}).get("S") == "OPEN"
+                and current
+                and current.get("status", {}).get("S") == "OPEN"
+                and current.get("current_intent_id", {}).get("S") == intent_id
+                and current.get("fence_counter", {}).get("N")
+                == existing.get("fencing_token", {}).get("N")
+            ):
+                return {
+                    "store_id": store_id,
+                    "intent_id": intent_id,
+                    "status": "OPEN",
+                    "expected_generation": expected_generation,
+                    "fencing_token": int(existing["fencing_token"]["N"]),
+                    "transition_version": int(existing["transition_version"]["N"]),
+                    "anchor_sha256": hashlib.sha256(expected_anchor_json.encode()).hexdigest(),
+                    "proposed_anchor_sha256": hashlib.sha256(
+                        proposed_anchor_json.encode()
+                    ).hexdigest(),
+                }
+            raise IntentConflict("intent ID already exists or its reservation is no longer open")
+
         pointer = self._read(self.intent_table, pointer_key)
         if pointer and pointer.get("status", {}).get("S") not in {"ABANDONED", "COMMITTED"}:
             raise IntentConflict("another intent is active or fenced")
@@ -204,7 +245,7 @@ class IntentTransactionAdapter:
             "status": {"S": "OPEN"},
             "expected_generation": {"N": str(expected_generation)},
             "expected_anchor_json": {"S": expected_anchor_json},
-            "proposed_anchor_json": {"S": _canonical(proposed_anchor)},
+            "proposed_anchor_json": {"S": proposed_anchor_json},
             "transition_version": {"N": "1"},
             "fencing_token": {"N": str(int(pointer.get("fence_counter", {}).get("N", "0")) + 1 if pointer else "1")},  # noqa: E501
         }
@@ -256,7 +297,12 @@ class IntentTransactionAdapter:
             if (
                 recovered and recovered.get("expected_anchor_json") == item["expected_anchor_json"]
                 and recovered.get("proposed_anchor_json") == item["proposed_anchor_json"]
-                and current_pointer and current_pointer.get("current_intent_id", {}).get("S") == intent_id  # noqa: E501
+                and recovered.get("status", {}).get("S") == "OPEN"
+                and current_pointer
+                and current_pointer.get("status", {}).get("S") == "OPEN"
+                and current_pointer.get("current_intent_id", {}).get("S") == intent_id
+                and current_pointer.get("fence_counter", {}).get("N")
+                == recovered.get("fencing_token", {}).get("N")
             ):
                 return {
                     "store_id": store_id,
