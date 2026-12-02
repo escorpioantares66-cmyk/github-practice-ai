@@ -26,12 +26,22 @@ The injected publisher verifier validates the publisher signature. The separate 
 
 ## Recovery from ambiguous transaction outcomes
 
+DynamoDB `ClientRequestToken` is used only as a short-lived duplicate-request guard (10-minute idempotency window). It is not the durable operation identity and the adapter does not automatically retry a transaction after an uncertain response.
+
+The durable operation identity is the store-scoped intent ID and its persisted request fields. A repeated `open_intent` call first performs strongly consistent reads of the intent and CURRENT pointer. It returns the original reservation only when the exact request fields match and both records still establish the same OPEN reservation. A terminal, fenced, superseded, or mismatched intent ID fails closed; it is never reopened or assigned a new token.
+
+For every lifecycle operation, callers must reconcile authoritative state before initiating another attempt. If the state cannot establish the outcome, the caller must stop and fail closed rather than blindly replaying a transaction. Conditional database writes remain the final concurrency guard if an operation is retried after the request-token window.
+
 When a transaction response is uncertain, the adapter uses strongly consistent reads to reconcile:
-- OPEN reservation: intent and CURRENT must identify the exact reservation.
+- OPEN reservation: intent and CURRENT must identify the exact reservation, both remain OPEN, and the pointer fencing counter must equal the intent's allocated token. A concurrently fenced reservation is not returned as a successful open result.
 - COMMITTED: intent has the exact proof hash and anchor has the proposed generation and exact proposed JSON.
 - FENCED/ABANDONED: both intent and CURRENT must show the expected terminal state and proof hash.
 
 If reconciliation cannot establish the completed transition, the adapter fails closed. A still-OPEN intent remains blocking until an explicit witnessed fence/abandon process completes. No automatic abandonment or rollback is performed.
+
+## Cryptographic trust-separation boundary
+
+Rejecting identical publisher and custodian verifier callback objects prevents one trivial configuration error; it does **not** prove independent cryptographic authority. Production integration must establish distinct publisher and custodian key material, independently controlled trust roots or authorization paths, separate custody/rotation/revocation procedures, and validation that the configured verifier identities map to those distinct authorities. The implementation cannot infer this independence from Python object identity. Record configuration evidence without exposing private key material.
 
 ## IAM boundary
 
@@ -50,6 +60,11 @@ Covered adversarial cases include:
 - proof action/scope and freshness rejection;
 - custodian rejection;
 - response loss/reconciliation for open, commit, fence, and abandon;
+- concurrent distinct-intent reservation race with exactly one winner;
+- repeated open recovery using the durable intent identity without a second transaction, including after the DynamoDB request-token window;
+- fail-closed repeated open when the existing intent is no longer OPEN;
+- rejection of proof fencing-token and transition-version mismatches;
+- static verification that the runtime policy template denies direct row mutations on both tables;
 - replay idempotency and conflicting replay;
 - fencing counter/token progression across fence and abandon;
 - direct `DynamoDBAnchorStore.advance()` integration through the reservation proof factory.
@@ -58,4 +73,4 @@ Covered adversarial cases include:
 
 - Independent adversarial review is required, including delayed writes, transaction cancellation semantics, uncertain outcomes, token ABA, and IAM bypass.
 - AWS integration qualification is required against real DynamoDB transactions and the effective runtime/bootstrap roles.
-- Cryptographic verifier/custodian configuration and key-custody evidence remain external integration requirements.
+- Cryptographic verifier/custodian configuration and key-custody evidence remain external integration requirements; distinct callback objects alone do not establish cryptographic independence.
