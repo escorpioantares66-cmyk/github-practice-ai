@@ -418,7 +418,7 @@ def test_concurrent_open_intents_reserve_one_current_slot_and_token():
     winners = [item for item in outcomes if item is not None]
     assert len(winners) == 1
     assert len(client.transactions) == 1
-    pointer = client.items[("intents", (("intent_id", "__CURRENT__"), ("store_id", "s1")))]
+    pointer = client.items[("intents", (("intent_id", "CURRENT"), ("store_id", "s1")))]
     assert pointer["status"] == {"S": "OPEN"}
     assert pointer["current_intent_id"]["S"] == winners[0]["intent_id"]
     assert pointer["fence_counter"]["N"] == "1"
@@ -453,7 +453,7 @@ def test_open_recovery_fails_closed_if_same_intent_is_no_longer_open():
         store_id="s1", intent_id="stable-operation", expected_generation=4,
         expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
     )
-    pointer_key = ("intents", (("intent_id", "__CURRENT__"), ("store_id", "s1")))
+    pointer_key = ("intents", (("intent_id", "CURRENT"), ("store_id", "s1")))
     client.items[pointer_key]["status"] = {"S": "FENCED"}
     with pytest.raises(IntentConflict, match="no longer open"):
         adapter.open_intent(
