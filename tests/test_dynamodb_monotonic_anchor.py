@@ -122,7 +122,7 @@ def test_advance_requires_configured_atomic_intent_and_proof_authorities(monkeyp
         candidate_checkpoint=candidate_envelope(floor),
     )
     next_floor = make_floor(sequence=1, created=101.0, checkpoint_id="b" * 32)
-    with pytest.raises(MonotonicAnchorUnavailable, match="atomic intent table"):
+    with pytest.raises(MonotonicAnchorUnavailable, match="publication-intent broker"):
         store.advance(
             current, next_floor, authority=AUTH, store_id=STORE,
             candidate_checkpoint=candidate_envelope(next_floor),
