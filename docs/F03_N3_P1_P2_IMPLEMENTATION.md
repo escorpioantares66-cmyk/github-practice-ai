@@ -50,8 +50,10 @@ Static repository tests are supporting evidence only. They do not prove effectiv
 - Exact request schemas; extra fields, caller-selected table names, arbitrary expressions, raw transaction lists, and unknown routes are rejected.
 - A bounded JSON request body, no redirect following on the client, and no request-body/proof logging.
 - The broker dispatches only to the existing `IntentTransactionAdapter` lifecycle methods.
+- Opening a reservation is rejected unless a broker-side validator is configured. `make_anchor_advancement_validator(adapter)` performs a strongly consistent read of the live anchor, checks the exact expected generation and anchor JSON, and independently calls `validate_advancement` against the proposed anchor and candidate checkpoint using the broker workload's trusted audit-history context.
+- The open request carries the candidate checkpoint and authority so the broker can validate the semantic advancement itself; publisher-side validation is not accepted as authorization.
 
-`DynamoDBAnchorStore.advance` now requires an injected broker implementing `open_intent` and `commit_intent`. The former in-process transaction-adapter fallback has been removed from the publisher advancement path. The publisher performs read-only anchor reads and submits typed lifecycle requests to the broker.
+`DynamoDBAnchorStore.advance` now requires an injected broker implementing `open_intent` and `commit_intent`. The former in-process transaction-adapter fallback has been removed from the publisher advancement path. The publisher performs read-only anchor reads and submits typed lifecycle requests to the broker. The broker must be configured with `make_anchor_advancement_validator(adapter)` (or an independently reviewed equivalent); a permissive callback such as `lambda _: True` is test-only and is not an acceptable deployment configuration.
 
 ### Required workload and credential separation
 
