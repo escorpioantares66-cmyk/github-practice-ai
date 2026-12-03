@@ -17,6 +17,7 @@ from stage2_sdk_ai.publication_intent_broker import (
     PublicationIntentBrokerClient,
     create_broker_server,
     dispatch_broker_request,
+    make_anchor_advancement_validator,
 )
 from stage2_sdk_ai.publication_intent_transactions import IntentConflict, IntentUnavailable
 
@@ -141,6 +142,39 @@ def test_broker_dispatch_exposes_only_fixed_lifecycle_operations():
             adapter, "/v1/transact",
             {"TransactItems": [{"Put": {"TableName": "attacker-table"}}]},
         )
+
+
+def test_broker_open_validation_uses_live_anchor_before_reservation():
+    class StaleAnchorAdapter(FakeAdapter):
+        anchor_table = "anchor"
+
+        @staticmethod
+        def _anchor_key(store_id):
+            return {"store_id": {"S": store_id}}
+
+        def _read(self, table, key):
+            assert table == "anchor"
+            return {
+                "generation": {"N": "3"},
+                "anchor_json": {"S": '{"generation":3}'},
+            }
+
+    adapter = StaleAnchorAdapter()
+    payload = {
+        "store_id": "store-1",
+        "intent_id": "intent-1",
+        "expected_generation": 4,
+        "expected_anchor_json": '{"generation":4}',
+        "proposed_anchor": {"generation": 5},
+        "authority": "sandbox",
+        "candidate_checkpoint": {"sequence": 5},
+    }
+    validator = make_anchor_advancement_validator(adapter)
+    with pytest.raises(BrokerRequestError):
+        dispatch_broker_request(
+            adapter, "/v1/intents/open", payload, open_intent_validator=validator
+        )
+    assert adapter.calls == []
 
 
 def test_broker_rejects_extra_fields_and_invalid_generation():
