@@ -68,9 +68,9 @@ The code boundary and templates are not, by themselves, proof of deployed creden
 3. The broker process alone receives the broker role credentials through its workload identity. Do not inject those credentials, role session tokens, metadata access, or a broker role-assumption path into the publisher.
 4. The publisher receives only its read-only role and its dedicated mTLS client certificate/private key. It must not be able to read broker environment variables, process memory, task/instance credentials, secret mounts, or broker signing/verifier keys.
 5. Broker role trust must identify only the broker workload identity. The publisher policy explicitly denies `sts:AssumeRole` and `iam:PassRole` for the broker role; the publisher must also be unable to alter its trust, pass it to another workload, or change the broker's policy/configuration.
-5. Place the broker behind network controls that admit only the publisher workload's authenticated network path. mTLS and the certificate pin allow-list remain mandatory; network location alone is not authentication.
-6. Keep publisher proof issuance and custodian proof verification under separately governed keys/trust roots. The broker must not accept publisher-supplied verifier decisions or client-selected table/transaction data.
-7. Keep genesis/bootstrap authority separate. The publisher policy denies `PutItem`; the broker policy does not grant bootstrap-specific authority.
+6. Place the broker behind network controls that admit only the publisher workload's authenticated network path. mTLS and the certificate pin allow-list remain mandatory; network location alone is not authentication.
+7. Keep publisher proof issuance and custodian proof verification under separately governed keys/trust roots. The broker must not accept publisher-supplied verifier decisions or client-selected table/transaction data.
+8. Keep genesis/bootstrap authority separate. The publisher policy denies `PutItem`; the broker policy does not grant bootstrap-specific authority.
 
 A shared host, shared privileged runtime identity, shared secret mount, exposed metadata endpoint, or publisher-accessible broker role credential path invalidates the isolation claim.
 
