@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import socket
 import ssl
 import threading
 from datetime import datetime, timedelta, timezone
@@ -322,9 +323,8 @@ def test_broker_server_requires_client_cert_and_tls_12(tmp_path):
         open_intent_validator=lambda _: True,
     )
     try:
-        assert isinstance(server.socket, ssl.SSLSocket)
-        assert server.socket.context.verify_mode == ssl.CERT_REQUIRED
-        assert server.socket.context.minimum_version == ssl.TLSVersion.TLSv1_2
+        assert server.ssl_context.verify_mode == ssl.CERT_REQUIRED
+        assert server.ssl_context.minimum_version == ssl.TLSVersion.TLSv1_2
     finally:
         server.server_close()
 
@@ -349,3 +349,46 @@ def test_broker_conflict_is_not_translated_to_success():
             },
             open_intent_validator=lambda _: True,
         )
+
+
+
+def test_idle_tcp_connection_does_not_block_tls_broker_accept_loop(tmp_path):
+    pki = _pki(tmp_path)
+    adapter = FakeAdapter()
+    server = create_broker_server(
+        adapter,
+        host="127.0.0.1",
+        port=0,
+        server_cert_file=str(pki["server_cert"]),
+        server_key_file=str(pki["server_key"]),
+        client_ca_file=str(pki["ca"]),
+        allowed_client_cert_sha256={pki["client_pin"]},
+        open_intent_validator=lambda _: True,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    _, port = server.server_address
+    idle_peer = socket.create_connection(("127.0.0.1", port), timeout=2)
+    try:
+        # This peer never sends a TLS ClientHello. Its handshake must be
+        # isolated to its own worker rather than blocking accept().
+        client = PublicationIntentBrokerClient(
+            f"https://localhost:{port}",
+            ca_file=str(pki["ca"]),
+            client_cert_file=str(pki["client_cert"]),
+            client_key_file=str(pki["client_key"]),
+        )
+        result = client.fence_intent(
+            store_id="store-1", intent_id="intent-1", proof={"claims": {"action": "fence"}}
+        )
+        assert result == {"status": "FENCED", "intent_id": "intent-1"}
+        assert adapter.calls == [(
+            "fence_intent",
+            {"store_id": "store-1", "intent_id": "intent-1",
+             "proof": {"claims": {"action": "fence"}}},
+        )]
+    finally:
+        idle_peer.close()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
