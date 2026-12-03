@@ -513,10 +513,12 @@ def test_broker_policy_uses_transaction_member_permissions_and_no_api_action():
     assert "TransactWriteItems" in policy
     assert "dynamodb:TransactWriteItems" not in policy
     deny_block = policy.split("Sid: DenyNonTransactionalItemMutation", 1)[1]
-    for action in ("dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"):
-        assert action in deny_block
+    assert "dynamodb:PutItem" in deny_block
     assert "AnchorTableArn" in deny_block
     assert "IntentTableArn" in deny_block
+    unsupported_block = policy.split("Sid: DenyUnsupportedItemMutationActions", 1)[1]
+    assert "dynamodb:UpdateItem" in unsupported_block
+    assert "dynamodb:DeleteItem" in unsupported_block
     for action in ("dynamodb:BatchWriteItem", "dynamodb:PartiQLDelete",
                    "dynamodb:PartiQLInsert", "dynamodb:PartiQLUpdate"):
         assert action in policy
