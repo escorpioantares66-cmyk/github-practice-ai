@@ -19,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from typing import Any, Callable
 
 from .publication_intent_transactions import IntentConflict, IntentUnavailable
 
@@ -49,7 +49,8 @@ def _validate_payload(path: str, payload: Any) -> dict[str, Any]:
     if path.endswith("/open"):
         required = {
             "store_id", "intent_id", "expected_generation",
-            "expected_anchor_json", "proposed_anchor",
+            "expected_anchor_json", "proposed_anchor", "authority",
+            "candidate_checkpoint",
         }
         if set(payload) != required:
             raise BrokerRequestError("open request schema mismatch")
@@ -62,6 +63,9 @@ def _validate_payload(path: str, payload: Any) -> dict[str, Any]:
             raise BrokerRequestError("invalid expected_anchor_json")
         if not isinstance(payload["proposed_anchor"], dict):
             raise BrokerRequestError("invalid proposed_anchor")
+        _require_id(payload["authority"], "authority")
+        if not isinstance(payload["candidate_checkpoint"], dict):
+            raise BrokerRequestError("invalid candidate_checkpoint")
         if payload["proposed_anchor"].get("generation") != generation + 1:
             raise BrokerRequestError("proposed generation must be exactly next")
     elif path.endswith("/commit"):
@@ -86,9 +90,36 @@ def _validate_payload(path: str, payload: Any) -> dict[str, Any]:
     return payload
 
 
-def dispatch_broker_request(adapter: Any, path: str, payload: Any) -> dict[str, Any]:
-    """Dispatch one schema-checked lifecycle operation; never accepts raw writes."""
+def dispatch_broker_request(
+    adapter: Any,
+    path: str,
+    payload: Any,
+    *,
+    open_intent_validator: Callable[[dict[str, Any]], bool] | None = None,
+) -> dict[str, Any]:
+    """Dispatch a schema-checked lifecycle operation; never accepts raw writes.
+
+    Opening a reservation requires an independently configured broker-side
+    validator. Publisher-side validation is not trusted as authorization.
+    """
     data = _validate_payload(path, payload)
+    if path.endswith("/open"):
+        if not callable(open_intent_validator):
+            raise BrokerRequestError("independent open-intent validator is required")
+        try:
+            if open_intent_validator(data) is not True:
+                raise BrokerRequestError("open-intent authorization rejected")
+        except BrokerRequestError:
+            raise
+        except Exception as exc:
+            raise IntentUnavailable("open-intent validation unavailable") from exc
+        data = {
+            key: data[key]
+            for key in (
+                "store_id", "intent_id", "expected_generation",
+                "expected_anchor_json", "proposed_anchor",
+            )
+        }
     method = getattr(adapter, _ROUTES[path], None)
     if not callable(method):
         raise IntentUnavailable("broker lifecycle operation is unavailable")
@@ -190,8 +221,11 @@ def create_broker_server(
     server_key_file: str,
     client_ca_file: str,
     allowed_client_cert_sha256: set[str],
+    open_intent_validator: Callable[[dict[str, Any]], bool],
 ) -> ThreadingHTTPServer:
     """Create an mTLS-only server with a pinned client-certificate allow-list."""
+    if not callable(open_intent_validator):
+        raise BrokerRequestError("independent open-intent validator is required")
     fingerprints = {
         value.replace(":", "").lower() for value in allowed_client_cert_sha256
     }
@@ -231,7 +265,10 @@ def create_broker_server(
                 return
             try:
                 payload = json.loads(self.rfile.read(int(raw_length)))
-                result = dispatch_broker_request(adapter, self.path, payload)
+                result = dispatch_broker_request(
+                    adapter, self.path, payload,
+                    open_intent_validator=open_intent_validator,
+                )
             except BrokerRequestError:
                 self._respond(400, {"error": "invalid lifecycle request"})
                 return
