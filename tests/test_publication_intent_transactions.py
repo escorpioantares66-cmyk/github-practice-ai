@@ -541,3 +541,13 @@ def test_publisher_policy_is_read_only_and_denies_transaction_members():
     assert "BrokerRoleArn" in policy
     assert "sts:AssumeRole" in policy
     assert "iam:PassRole" in policy
+    role_path = (
+        Path(__file__).parents[1]
+        / "infra"
+        / "monotonic-anchor"
+        / "publication-intent-broker-role.yaml"
+    )
+    role = role_path.read_text(encoding="utf-8")
+    assert "BrokerWorkloadPrincipalArn" in role
+    assert "sts:ExternalId" in role
+    assert "BrokerRuntimePolicyArn" in role
