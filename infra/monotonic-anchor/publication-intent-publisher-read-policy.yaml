@@ -1,0 +1,43 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Read-only DynamoDB policy for the untrusted publication publisher.
+  The publisher invokes the separately authenticated broker for lifecycle writes.
+Parameters:
+  AnchorTableArn:
+    Type: String
+    Description: ARN of the monotonic anchor table
+  IntentTableArn:
+    Type: String
+    Description: ARN of the publication intent table
+Resources:
+  PublicationIntentPublisherReadPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Allows strongly consistent reads and explicitly denies protected-table writes.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: PublisherConsistentReads
+            Effect: Allow
+            Action:
+              - dynamodb:GetItem
+            Resource:
+              - !Ref AnchorTableArn
+              - !Ref IntentTableArn
+          - Sid: DenyPublisherProtectedTableWrites
+            Effect: Deny
+            Action:
+              - dynamodb:ConditionCheckItem
+              - dynamodb:PutItem
+              - dynamodb:UpdateItem
+              - dynamodb:DeleteItem
+              - dynamodb:BatchWriteItem
+              - dynamodb:PartiQLDelete
+              - dynamodb:PartiQLInsert
+              - dynamodb:PartiQLUpdate
+            Resource:
+              - !Ref AnchorTableArn
+              - !Ref IntentTableArn
+Outputs:
+  PublisherReadPolicyArn:
+    Value: !Ref PublicationIntentPublisherReadPolicy
