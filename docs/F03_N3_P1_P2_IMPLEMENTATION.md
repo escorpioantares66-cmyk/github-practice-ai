@@ -1,0 +1,94 @@
+# F-03 N3 P1/P2 Implementation and Independent Review Package
+
+**Status:** Implementation prepared in this branch; independent reviews and live qualification remain pending.  
+**Base:** PR #64 reviewed implementation SHA `980e3c54c4c75749a116306a026136c60da3a34b`.  
+**Scope:** P1 policy templates and P2 broker boundary. No AWS resource, IAM attachment, bootstrap, deployment, or production operation is performed by this change.
+
+## P1 — Corrected DynamoDB IAM policy templates
+
+### Policy split
+
+The previous runtime template mixed publisher and transaction-writer responsibilities and used the unsupported standalone `dynamodb:TransactWriteItems` IAM action.
+
+The implementation now separates identities:
+
+- `infra/monotonic-anchor/publication-intent-publisher-read-policy.yaml`: publisher `GetItem` only, with explicit Deny for `ConditionCheckItem`, item writes, batch writes, and PartiQL mutations on both protected tables.
+- `infra/monotonic-anchor/publication-intent-runtime-policy.yaml`: broker workload policy. It allows strongly consistent `GetItem` and allows only `ConditionCheckItem` and `PutItem` when `dynamodb:EnclosingOperation = TransactWriteItems`. It explicitly denies nontransactional item mutations and batch/PartiQL mutation paths.
+
+The transaction adapter currently constructs only `Put` and `ConditionCheck` transaction members. It does not require `UpdateItem` or `DeleteItem`; those permissions are not granted. The adapter's transaction shape remains protected by P2, not by IAM conditions.
+
+### IAM policy generation provenance
+
+The repository source uses Python/boto3. The required `iam-policy-autopilot` route was attempted with `uvx iam-policy-autopilot@latest --version`, but package retrieval failed because the execution environment could not resolve PyPI. Installation/retry was therefore unavailable. The policy was prepared using the documented DynamoDB Service Authorization Reference fallback and must receive independent policy review before any attachment.
+
+AWS documentation basis:
+- [Using IAM with DynamoDB transactions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis-iam.html): transaction Put/Update/Delete/Get members are authorized using underlying item-level permissions; ConditionCheck uses `dynamodb:ConditionCheckItem`; `dynamodb:EnclosingOperation` scopes transaction-only access.
+- [DynamoDB actions, resources, and condition keys](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazondynamodb.html): verify current action/resource/condition-key support again at qualification time.
+
+### P1 review checklist
+
+Independent reviewer must:
+1. Validate every action name against the current Service Authorization Reference.
+2. Validate the table ARN resource scope and `dynamodb:EnclosingOperation` condition semantics.
+3. Confirm publisher explicit Deny prevents all transaction member writes, even if another policy grants them.
+4. Confirm broker policy grants only `GetItem`, transaction-scoped `ConditionCheckItem` and transaction-scoped `PutItem`; no standalone `TransactWriteItems`, Update, Delete, BatchWrite, PartiQL writes, table administration, or bootstrap action.
+5. Review explicit Deny condition behavior when `dynamodb:EnclosingOperation` is absent.
+6. Require policy lint/CloudFormation validation and a statement-by-statement review before live use.
+
+Static repository tests are supporting evidence only. They do not prove effective permissions. Effective policy evaluation and service-side allow/deny tests remain Q1 live-qualification work and require separate authorization.
+
+## P2 — Independently protected transaction-shape broker
+
+### Implemented code boundary
+
+`stage2_sdk_ai/publication_intent_broker.py` provides:
+
+- A publisher-side HTTPS client that requires a client certificate and trusted server CA.
+- TLS 1.2 minimum and certificate validation.
+- A broker-side HTTPS server that requires CA-validated client certificates and additionally pins allowed client-certificate SHA-256 fingerprints.
+- A fixed route allow-list: open, commit, fence, and abandon.
+- Exact request schemas; extra fields, caller-selected table names, arbitrary expressions, raw transaction lists, and unknown routes are rejected.
+- A bounded JSON request body, no redirect following on the client, and no request-body/proof logging.
+- The broker dispatches only to the existing `IntentTransactionAdapter` lifecycle methods.
+
+`DynamoDBAnchorStore.advance` now requires an injected broker implementing `open_intent` and `commit_intent`. The former in-process transaction-adapter fallback has been removed from the publisher advancement path. The publisher performs read-only anchor reads and submits typed lifecycle requests to the broker.
+
+### Required workload and credential separation
+
+The code boundary is not, by itself, proof of workload or AWS credential isolation. Before qualification/deployment, the operating environment must enforce all of the following:
+
+1. Run the broker as a separately governed workload (preferably a separate account or isolated compute boundary) with its own short-lived workload role.
+2. The broker process alone receives the broker role credentials through its workload identity. Do not inject those credentials, role session tokens, metadata access, or a broker role-assumption path into the publisher.
+3. The publisher receives only its read-only role and its dedicated mTLS client certificate/private key. It must not be able to read broker environment variables, process memory, task/instance credentials, secret mounts, or broker signing/verifier keys.
+4. Broker role trust must identify only the broker workload identity. The publisher must not be able to call `sts:AssumeRole` for that role, alter its trust, pass it to another workload, or change the broker's policy/configuration.
+5. Place the broker behind network controls that admit only the publisher workload's authenticated network path. mTLS and the certificate pin allow-list remain mandatory; network location alone is not authentication.
+6. Keep publisher proof issuance and custodian proof verification under separately governed keys/trust roots. The broker must not accept publisher-supplied verifier decisions or client-selected table/transaction data.
+7. Keep genesis/bootstrap authority separate. The publisher policy denies `PutItem`; the broker policy does not grant bootstrap-specific authority.
+
+A shared host, shared privileged runtime identity, shared secret mount, exposed metadata endpoint, or publisher-accessible broker role credential path invalidates the isolation claim.
+
+### P2 adversarial tests
+
+`tests/test_publication_intent_broker.py` covers:
+- Fixed lifecycle dispatch and rejection of a raw transaction endpoint.
+- Exact request schema enforcement, including extra-field and invalid-generation rejection.
+- HTTPS-only client configuration.
+- Successful mutual-TLS request from a pinned client certificate.
+- Rejection of a different but otherwise CA-valid client certificate.
+- Server requirement for client certificates and TLS 1.2 minimum.
+- Conflict propagation without converting a rejected transition into success.
+
+The existing publication-intent transaction tests continue to exercise reservation/commit/fence/abandon invariants through a test-only in-process broker adapter. Production publisher code no longer constructs the DynamoDB transaction adapter.
+
+These tests do not establish host isolation, IAM trust correctness, absence of alternate credential providers, deployed network controls, or real DynamoDB outcomes. Those require independently reviewed configuration and Q1/Q2 evidence.
+
+## Review and qualification status
+
+| Deliverable | Implementation evidence | Independent review | Live qualification |
+|---|---|---|---|
+| P1 — IAM policy split/correction | Policy templates and static tests in this branch | Pending | Not performed |
+| P2 — mTLS broker and publisher routing | Broker/client code and adversarial tests in this branch | Pending | Not performed |
+
+Request independent reviews against the exact PR head. Reviewers must inspect both policy templates, broker code, publisher integration, tests, and this document. Record reviewer identity, exact reviewed SHA, verdict, findings, and evidence links in Issue #63.
+
+Do not mark P1 or P2 complete in Issue #63 until their independent reviews are accepted. Do not begin live Q1 testing until both are implemented, independently reviewed, and linked. No AWS operations or deployment authorization is implied.
