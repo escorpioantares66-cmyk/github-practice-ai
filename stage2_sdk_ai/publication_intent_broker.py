@@ -220,7 +220,9 @@ class PublicationIntentBrokerClient:
                 raise IntentConflict("broker rejected a conflicting lifecycle transition") from exc
             raise IntentUnavailable("broker rejected or could not process the request") from exc
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
-            raise IntentUnavailable("publication-intent broker unavailable or outcome uncertain") from exc
+            raise IntentUnavailable(
+                "publication-intent broker unavailable or outcome uncertain"
+            ) from exc
         if not isinstance(result, dict):
             raise IntentUnavailable("broker response schema invalid")
         return result
