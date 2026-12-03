@@ -376,7 +376,12 @@ def test_anchor_store_advance_uses_reserved_token_and_atomic_transaction(monkeyp
 
     class TestBroker:
         def open_intent(self, **kwargs):
-            return adapter.open_intent(**kwargs)
+            assert kwargs["authority"] == "sandbox"
+            assert kwargs["candidate_checkpoint"] == envelope(floor1)
+            return adapter.open_intent(**{
+                key: value for key, value in kwargs.items()
+                if key not in {"authority", "candidate_checkpoint"}
+            })
 
         def commit_intent(self, **kwargs):
             return adapter.commit_intent(**kwargs)
