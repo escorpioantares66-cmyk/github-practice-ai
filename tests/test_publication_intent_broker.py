@@ -2,11 +2,8 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import ssl
 import threading
-import urllib.error
-import urllib.request
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -48,7 +45,7 @@ class FakeAdapter:
 def _issue_certificate(common_name, issuer, issuer_key, *, is_ca=False, san=None):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
-    now = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     builder = (
         x509.CertificateBuilder()
         .subject_name(subject)
@@ -62,7 +59,7 @@ def _issue_certificate(common_name, issuer, issuer_key, *, is_ca=False, san=None
             x509.KeyUsage(
                 digital_signature=True, content_commitment=False, key_encipherment=True,
                 data_encipherment=False, key_agreement=False, key_cert_sign=is_ca,
-                crl_sign=is_ca, encipher_only=False, decipher_only=False,
+                crl_sign=is_ca, encipher_only=None, decipher_only=None,
             ),
             critical=True,
         )
