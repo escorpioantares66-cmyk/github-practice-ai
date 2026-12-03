@@ -21,7 +21,7 @@ from stage2_sdk_ai.publication_intent_broker import (
     create_broker_server,
     dispatch_broker_request,
 )
-from stage2_sdk_ai.publication_intent_transactions import IntentConflict
+from stage2_sdk_ai.publication_intent_transactions import IntentConflict, IntentUnavailable
 
 
 class FakeAdapter:
@@ -200,7 +200,7 @@ def test_mtls_broker_accepts_pinned_client_and_rejects_other_valid_client(tmp_pa
             client_cert_file=str(pki["other_cert"]),
             client_key_file=str(pki["other_key"]),
         )
-        with pytest.raises(Exception):
+        with pytest.raises(IntentUnavailable):
             other.open_intent(
                 store_id="store-1",
                 intent_id="intent-2",
