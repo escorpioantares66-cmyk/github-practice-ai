@@ -69,11 +69,22 @@ def _issue_certificate(common_name, issuer, issuer_key, *, is_ca=False, san=None
             critical=True,
         )
     )
+    # Include the standard key identifiers required by modern OpenSSL
+    # verification (notably Python 3.13's stricter TLS certificate checks).
+    # The CA is self-issued; leaf certificates identify their issuing CA.
+    signing_key = issuer_key if issuer_key else key
+    builder = builder.add_extension(
+        x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
+        critical=False,
+    ).add_extension(
+        x509.AuthorityKeyIdentifier.from_issuer_public_key(signing_key.public_key()),
+        critical=False,
+    )
     if san:
         builder = builder.add_extension(
             x509.SubjectAlternativeName([x509.DNSName(san)]), critical=False
         )
-    cert = builder.sign(issuer_key if issuer_key else key, hashes.SHA256())
+    cert = builder.sign(signing_key, hashes.SHA256())
     return cert, key
 
 
