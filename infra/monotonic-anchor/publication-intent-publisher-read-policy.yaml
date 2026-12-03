@@ -9,6 +9,9 @@ Parameters:
   IntentTableArn:
     Type: String
     Description: ARN of the publication intent table
+  BrokerRoleArn:
+    Type: String
+    Description: Exact ARN of the dedicated publication-intent broker execution role
 Resources:
   PublicationIntentPublisherReadPolicy:
     Type: AWS::IAM::ManagedPolicy
@@ -38,6 +41,18 @@ Resources:
             Resource:
               - !Ref AnchorTableArn
               - !Ref IntentTableArn
+          - Sid: DenyPublisherBrokerRoleAssumption
+            Effect: Deny
+            Action:
+              - sts:AssumeRole
+            Resource:
+              - !Ref BrokerRoleArn
+          - Sid: DenyPublisherBrokerRolePass
+            Effect: Deny
+            Action:
+              - iam:PassRole
+            Resource:
+              - !Ref BrokerRoleArn
 Outputs:
   PublisherReadPolicyArn:
     Value: !Ref PublicationIntentPublisherReadPolicy
