@@ -82,7 +82,7 @@ Both prerequisites are separate tracked deliverables, not merely steps to be per
 **Procedure**
 
 1. Identify the qualification account, Region, table ARNs, publisher runtime role, all credential/assumption paths, and every principal that can access the protected records.
-2. **Correct and statically validate the runtime policy template before creating or attaching any policy.** Replace the unsupported standalone transaction action with the underlying item-level actions required by the adapter, including `ConditionCheckItem` and only the required Put/Update/Delete operations. Scope the intended item-level permissions to `dynamodb:EnclosingOperation = TransactWriteItems` using the documented condition-key semantics.
+2. **Complete P1 before Q1 execution:** correct and statically validate the runtime policy template before creating or attaching any policy (see Mandatory Q1 prerequisites). Replace the unsupported standalone transaction action with the underlying item-level actions required by the adapter, including `ConditionCheckItem` and only the required Put/Update/Delete operations. Scope the intended item-level permissions to `dynamodb:EnclosingOperation = TransactWriteItems` using the documented condition-key semantics.
 3. Do not apply an unconditional Deny to item-level actions required inside transactions. If explicit Deny statements are used to make the nontransactional boundary robust against other Allows, condition them so they target calls outside `TransactWriteItems` (for example, absence of the enclosing-operation context); separately deny batch and PartiQL write paths that are not part of the approved adapter protocol. Validate every condition against the current DynamoDB Service Authorization Reference and actual policy evaluation.
 4. Re-read the corrected policy and perform static checks for unsupported IAM action names, missing underlying actions, unintended wildcard resources, incorrect table/index ARNs, condition-key typos, and accidental permission expansion. Obtain an independent policy review before any live qualification.
 5. Collect the complete effective authorization context: identity policies, trust policies, resource policies, permissions boundaries, session policies, SCPs, VPC endpoint policies where applicable, and credential acquisition paths.
@@ -107,7 +107,7 @@ Both prerequisites are separate tracked deliverables, not merely steps to be per
 
 **Evidence**
 
-- Sanitized account/Region, role, table, broker (if used), and credential-path inventory.
+- Sanitized account/Region, role, table, mandatory broker/equivalent enforcement component, and credential-path inventory.
 - Corrected policy template, static-validation output, independent policy review, deployed policy documents/version identifiers, and effective-policy evaluations.
 - Action × resource × enclosing-operation test matrix with expected and observed results.
 - Positive evidence for intended lifecycle transactions and negative evidence for direct and crafted transaction attempts.
