@@ -167,16 +167,35 @@ class DynamoDBAnchorStore:
             expected_anchor_json=current_item["anchor_json"]["S"],
             proposed_anchor=validated,
         )
+        if (
+            not isinstance(reservation, dict)
+            or reservation.get("status") != "OPEN"
+            or reservation.get("store_id") != store_id
+            or reservation.get("intent_id") != intent_id
+            or reservation.get("expected_generation") != current["generation"]
+            or isinstance(reservation.get("fencing_token"), bool)
+            or not isinstance(reservation.get("fencing_token"), int)
+            or isinstance(reservation.get("transition_version"), bool)
+            or not isinstance(reservation.get("transition_version"), int)
+        ):
+            raise MonotonicAnchorUnavailable("broker reservation response failed scope validation")
         try:
             transition_proof = transition_proof_factory(reservation)
         except Exception as exc:
             # Leave the durable OPEN reservation blocking other writers.
             # Recovery/fencing must be explicit; do not auto-abandon.
             raise MonotonicAnchorUnavailable("transition proof issuance failed; intent remains open") from exc  # noqa: E501
-        broker.commit_intent(
+        committed = broker.commit_intent(
             store_id=store_id, intent_id=intent_id,
             expected_generation=current["generation"], proof=transition_proof,
         )
+        if (
+            not isinstance(committed, dict)
+            or committed.get("status") != "COMMITTED"
+            or committed.get("store_id") != store_id
+            or committed.get("intent_id") != intent_id
+        ):
+            raise MonotonicAnchorUnavailable("broker commit response failed scope validation")
         return validated
 
 def get_configured_anchor_store(client: Any | None = None) -> DynamoDBAnchorStore:
