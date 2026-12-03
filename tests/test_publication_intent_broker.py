@@ -174,7 +174,7 @@ def test_mtls_broker_accepts_pinned_client_and_rejects_other_valid_client(tmp_pa
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    host, port = server.server_address
+    _, port = server.server_address
     try:
         client = PublicationIntentBrokerClient(
             f"https://localhost:{port}",
