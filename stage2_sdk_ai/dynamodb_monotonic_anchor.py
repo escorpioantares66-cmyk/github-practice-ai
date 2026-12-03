@@ -1,7 +1,8 @@
 """DynamoDB-backed independent monotonic checkpoint anchor.
 
-Deploy this table in a separately governed AWS account. The application role
-is read-only; the operator publisher uses conditional writes for advancement.
+The publisher uses read-only DynamoDB access and sends all lifecycle writes to
+a separately authenticated publication-intent broker. Genesis bootstrap is a
+separate operation and must run only under its separately authorized principal.
 """
 from __future__ import annotations
 
@@ -83,7 +84,12 @@ class DynamoDBAnchorStore:
         self, floor: dict[str, Any], *, authority: str, store_id: str,
         candidate_checkpoint: Any,
     ) -> dict[str, Any]:
-        """One-time initialization. Never overwrite an existing anchor."""
+        """One-time initialization under the separate bootstrap principal only.
+
+        The ordinary publisher policy explicitly denies PutItem. Do not call
+        this method with publisher credentials or expose a bootstrap-capable
+        client to the publisher workload.
+        """
         self._require_candidate_pin(floor)
         verify_candidate_bundle(
             floor, candidate_checkpoint, authority=authority, store_id=store_id
