@@ -70,6 +70,15 @@ Therefore:
 
 The current policy template at the PR #64 baseline must be corrected and reviewed before Q1 execution. This plan does not change that template. The template currently uses the standalone `dynamodb:TransactWriteItems` action and unconditionally denies item-level write actions; do not treat it as a qualified or deployable policy.
 
+**Mandatory Q1 prerequisites — tracked separately in Issue #63**
+
+Q1 live authorization testing is blocked until both prerequisite artifacts are complete and independently reviewed:
+
+- **P1 — Corrected runtime IAM policy template:** replace the unsupported standalone transaction action with the required underlying item-level actions; scope transaction item permissions with the documented `dynamodb:EnclosingOperation` condition; ensure nontransactional, batch, and PartiQL write paths are explicitly denied without blocking intended transaction members. Record the corrected file path, commit SHA, blob SHA, static-validation results, and independent policy-review record in Issue #63.
+- **P2 — Enforced transaction-shape boundary:** implement and independently review a trusted broker or equivalent hard enforcement boundary that validates permitted lifecycle operations and transaction shape before any DynamoDB write. The untrusted publisher must not possess direct DynamoDB write credentials or permissions, broker credentials, or an alternate path around validation. Record the component/version, trust boundary, interface contract, credential isolation, negative bypass tests, and independent review in Issue #63.
+
+Both prerequisites are separate tracked deliverables, not merely steps to be performed during live Q1 testing. Until both are linked and marked complete in Issue #63, Q1 remains blocked and no live Q1 authorization test may be counted as qualification evidence.
+
 **Procedure**
 
 1. Identify the qualification account, Region, table ARNs, publisher runtime role, all credential/assumption paths, and every principal that can access the protected records.
@@ -81,7 +90,7 @@ The current policy template at the PR #64 baseline must be corrected and reviewe
 7. With the actual runtime identity in the isolated environment, attempt prohibited nontransactional single-item and batch mutations. Confirm they are denied.
 8. Exercise each intended adapter lifecycle transaction (reservation, commit, fence, and abandonment where applicable). Confirm the legitimate transaction is authorized and succeeds when its application-level conditions are valid.
 9. Attempt crafted, unauthorized `TransactWriteItems` requests using the runtime identity. Include attempts to modify protected anchor, intent, and CURRENT records outside the adapter's permitted lifecycle transitions, omit or weaken required conditions, target another intent, or bypass the expected state/version/token checks.
-10. For each crafted transaction, determine whether IAM itself denies it. If IAM cannot distinguish the permitted transaction shape from the crafted request, document that limitation explicitly and verify a compensating boundary: the untrusted publisher must not possess direct DynamoDB write credentials/permissions, and writes must pass through a separately protected trusted broker or equivalent enforcement component that exposes only validated lifecycle operations. Verify the publisher cannot invoke the broker's underlying write credentials or bypass its validation path. Do not claim that `dynamodb:EnclosingOperation` enforces business invariants.
+10. For each crafted transaction, determine whether IAM itself denies it. Because `dynamodb:EnclosingOperation` does not validate transaction shape or business invariants, a **trusted broker or equivalent independently protected enforcement boundary is mandatory**. Do not make this boundary conditional on observed IAM results. The untrusted publisher must have no direct DynamoDB write permissions or credentials and must not be able to obtain broker credentials, assume the broker role, invoke its underlying write path, alter its validation configuration, or reach an alternate write route. The broker (or equivalent) must expose only validated lifecycle operations and enforce the permitted transaction shape and state/version/token invariants before issuing writes. Independently review and test the enforcement component itself, including credential isolation, configuration control, and negative bypass attempts. IAM transaction scoping remains necessary defense-in-depth but is not a substitute for this boundary.
 11. Inspect CloudTrail or equivalent service-side evidence for caller identity, API operation, resource, and outcome. Repeat through every supported runtime credential acquisition path.
 
 **Acceptance criteria**
@@ -90,8 +99,9 @@ The current policy template at the PR #64 baseline must be corrected and reviewe
 - The effective permissions deny all tested nontransactional direct-mutation paths against both protected tables, including relevant batch/PartiQL paths.
 - Required item-level actions are permitted only for the intended transaction operation and exact resource scope; the policy does not accidentally block valid lifecycle transactions.
 - All intended reservation, commit, fence, and abandonment transaction paths succeed when their conditions are valid and fail when their conditions are invalid.
-- Crafted transactions that attempt to violate lifecycle invariants are denied by a demonstrated authorization boundary. If IAM cannot enforce transaction shape, a separate trusted broker/enforcement boundary is implemented and tested; a written assertion alone is insufficient.
-- The publisher cannot retrieve or use the broker's underlying write credentials, assume its role, or call an alternate write path.
+- A trusted broker or equivalent independently protected transaction-shape enforcement boundary is implemented, independently reviewed, and tested; it is mandatory, not conditional. It validates the complete permitted lifecycle operation and transaction shape before writes.
+- The publisher has no direct DynamoDB write permissions or credentials and cannot retrieve broker credentials, assume its role, modify its enforcement configuration, invoke its underlying write path, or use an alternate write route.
+- Crafted transaction and broker-bypass attempts fail closed under the final deployed identities and configuration; evidence demonstrates that the enforcement boundary—not merely a sample of IAM-denied requests—prevents lifecycle-invariant bypass.
 - No role assumption, wildcard resource, inherited permission, resource policy, session policy, or other policy layer reintroduces a bypass.
 - Service-side evidence matches expected callers and outcomes.
 
@@ -102,10 +112,10 @@ The current policy template at the PR #64 baseline must be corrected and reviewe
 - Action × resource × enclosing-operation test matrix with expected and observed results.
 - Positive evidence for intended lifecycle transactions and negative evidence for direct and crafted transaction attempts.
 - Service-side evidence for representative allowed and denied attempts.
-- If a broker is required: its trust boundary, interface, validation tests, credential isolation evidence, and bypass tests.
+- Mandatory broker/equivalent enforcement evidence: trust boundary, interface contract, transaction-shape and lifecycle validation tests, credential isolation, configuration/administrative separation, independent review, and negative bypass tests.
 - Reviewer conclusion, limitations, and residual risks.
 
-**Fail/stop:** Any prohibited direct mutation succeeds; a crafted transaction can violate lifecycle invariants without a verified compensating boundary; the intended lifecycle transaction is blocked; effective permissions cannot be reconstructed; an identity path is untested; the policy template remains technically incorrect; or environment isolation is uncertain.
+**Fail/stop:** Any prohibited direct mutation succeeds; the mandatory broker/equivalent boundary is absent, bypassable, not independently reviewed, or unable to validate transaction shape and lifecycle invariants; the publisher has direct write credentials/permissions or an alternate write path; any crafted transaction or broker-bypass attempt succeeds; the intended lifecycle transaction is blocked; effective permissions cannot be reconstructed; an identity path is untested; either mandatory prerequisite P1/P2 is incomplete or unlinked in Issue #63; the policy template remains technically incorrect; or environment isolation is uncertain.
 
 ### Q2 — Bootstrap/runtime principal separation
 
@@ -263,7 +273,9 @@ Recommended order:
 2. **Q2 — Bootstrap/runtime separation.** Confirm runtime cannot obtain genesis authority and post-genesis bootstrap access is removed or separately gated.
 3. **Q3 — DynamoDB transaction qualification.** Exercise the service after identities and permissions are bounded.
 4. **Q4 — Cryptographic authority qualification.** Establish independent keys, trust paths, custody, rotation, and revocation.
-5. **Integrated adversarial run.** With Q1–Q4 individually passing, test the exact intended runtime identity, tables, broker (if used), and test trust configuration. Include unauthorized direct-write attempts, crafted transaction attempts, stale commit after fence, concurrent reservation, ambiguous response recovery under controlled and configured retries, bootstrap denial, and invalid/revoked custodian proof.
+5. **Integrated adversarial run.** With Q1–Q4 individually passing and P1/P2 linked as independently reviewed prerequisites in Issue #63, test the exact frozen implementation SHA, corrected policy version, final runtime and broker identities, tables, broker enforcement configuration, and test trust configuration. The broker/equivalent boundary is mandatory. Exercise unauthorized direct single-item, batch, and PartiQL writes; crafted `TransactWriteItems` attempts that alter protected anchor/intent/CURRENT records, omit or weaken conditions, target another intent, or bypass state/version/token checks; direct attempts to obtain or invoke broker credentials; attempts to alter broker configuration or reach alternate write paths; stale commit after fence; concurrent reservation; ambiguous response recovery under both controlled single-attempt and configured SDK-retry profiles; bootstrap denial including still-valid sessions; and invalid, replayed, rotated, and revoked custodian proofs.
+
+**Integrated pass criteria:** every prohibited direct-write, crafted-transaction, broker-credential, broker-configuration, alternate-path, bootstrap, and invalid-proof attempt is denied or rejected by the intended enforcement boundary, with service-side/audit evidence identifying the final caller and outcome. Only valid lifecycle operations through the broker succeed. State invariants remain intact after every adversarial sequence; ambiguous outcomes reconcile from authoritative state; no stale commit advances the anchor; and retry behaviour is fully observable. Any successful bypass, unexplained identity, missing service evidence, or untested enforcement path fails the integrated run.
 
 This ordering is a risk-control recommendation, not a claim that all gates are technically independent. If environment dependencies require another order, document why and preserve prerequisite controls. Q1 policy correction and independent review are mandatory prerequisites to any Q1 live authorization test.
 
@@ -278,6 +290,7 @@ Maintain one evidence bundle per gate and link it from Issue #63. Each bundle mu
 - Procedure and expected outcomes.
 - Actual results, including failures, retries, request IDs, and service-side outcomes.
 - Raw evidence locations and integrity hashes.
+- **AWS documentation snapshot:** exact document titles and URLs, retrieval/access date and time (UTC), version/revision or archived snapshot identifier where available, and preserved copies or content hashes for the DynamoDB transaction IAM guide, DynamoDB Service Authorization Reference, and relevant API/transaction-behaviour references. Record the exact action and condition-key semantics relied upon, including `dynamodb:EnclosingOperation`. Re-check the current documentation at execution time; do not rely solely on the links in §8.
 - Deviations, limitations, defects, and remediation links.
 - Explicit PASS / FAIL / OPEN decision with reviewer rationale.
 
@@ -285,7 +298,7 @@ Use this status table in Issue #63; update only after evidence review:
 
 | Gate | Current status | Closure condition |
 |---|---|---|
-| Q1 — Effective IAM / transaction-path confinement | OPEN | Corrected and reviewed IAM template; direct writes denied; intended transactions allowed; crafted transaction bypass denied or a separately enforced broker boundary verified. |
+| Q1 — Effective IAM / transaction-path confinement | OPEN | P1 corrected IAM template and P2 mandatory broker/equivalent boundary independently reviewed and linked in Issue #63; direct writes denied; intended transactions allowed; crafted transaction and broker-bypass attempts fail under final identities. |
 | Q2 — Bootstrap/runtime separation | OPEN | Exact bootstrap allow-list verified; runtime cannot obtain bootstrap authority; post-genesis credentials/trust revoked or separately gated and auditable. |
 | Q3 — Real DynamoDB qualification | OPEN | Required transaction, race, cancellation, response-loss, retry, recovery, and fencing scenarios pass against the real service. |
 | Q4 — Cryptographic trust separation | OPEN | Threat model and compromise domains tested; independent keys, trust paths, custody, administration, rotation, and revocation evidenced. |
