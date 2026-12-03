@@ -538,3 +538,6 @@ def test_publisher_policy_is_read_only_and_denies_transaction_members():
         "dynamodb:PartiQLInsert", "dynamodb:PartiQLUpdate",
     ):
         assert action in policy
+    assert "BrokerRoleArn" in policy
+    assert "sts:AssumeRole" in policy
+    assert "iam:PassRole" in policy
