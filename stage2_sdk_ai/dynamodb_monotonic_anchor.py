@@ -166,6 +166,8 @@ class DynamoDBAnchorStore:
             expected_generation=current["generation"],
             expected_anchor_json=current_item["anchor_json"]["S"],
             proposed_anchor=validated,
+            authority=authority,
+            candidate_checkpoint=candidate_checkpoint,
         )
         if (
             not isinstance(reservation, dict)
