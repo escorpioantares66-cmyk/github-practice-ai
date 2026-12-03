@@ -10,6 +10,7 @@ import json
 import os
 from typing import Any, Callable
 
+from .publication_intent_broker import PublicationIntentBrokerClient
 from .external_monotonic_anchor import (
     MonotonicAnchorUnavailable,
     build_anchor,
@@ -20,6 +21,10 @@ from .external_monotonic_anchor import (
 TABLE_ENV = "AGENT_SANDBOX_AUDIT_ANCHOR_DYNAMODB_TABLE"
 REGION_ENV = "AGENT_SANDBOX_AUDIT_ANCHOR_AWS_REGION"
 INTENT_TABLE_ENV = "AGENT_SANDBOX_AUDIT_PUBLICATION_INTENT_DYNAMODB_TABLE"
+BROKER_URL_ENV = "AGENT_SANDBOX_AUDIT_PUBLICATION_BROKER_URL"
+BROKER_CA_ENV = "AGENT_SANDBOX_AUDIT_PUBLICATION_BROKER_CA_FILE"
+BROKER_CLIENT_CERT_ENV = "AGENT_SANDBOX_AUDIT_PUBLICATION_BROKER_CLIENT_CERT_FILE"
+BROKER_CLIENT_KEY_ENV = "AGENT_SANDBOX_AUDIT_PUBLICATION_BROKER_CLIENT_KEY_FILE"
 
 
 class DynamoDBAnchorStore:
@@ -200,5 +205,28 @@ class DynamoDBAnchorStore:
             raise MonotonicAnchorUnavailable("broker commit response failed scope validation")
         return validated
 
-def get_configured_anchor_store(client: Any | None = None) -> DynamoDBAnchorStore:
-    return DynamoDBAnchorStore(client)
+def get_configured_anchor_store(
+    client: Any | None = None,
+    *,
+    publication_broker: Any | None = None,
+) -> DynamoDBAnchorStore:
+    """Build a read-only publisher store and its configured remote broker client."""
+    if publication_broker is None:
+        values = {
+            "url": os.getenv(BROKER_URL_ENV, "").strip(),
+            "ca": os.getenv(BROKER_CA_ENV, "").strip(),
+            "cert": os.getenv(BROKER_CLIENT_CERT_ENV, "").strip(),
+            "key": os.getenv(BROKER_CLIENT_KEY_ENV, "").strip(),
+        }
+        if any(values.values()) and not all(values.values()):
+            raise MonotonicAnchorUnavailable(
+                "all publication broker URL/CA/client certificate settings are required"
+            )
+        if all(values.values()):
+            publication_broker = PublicationIntentBrokerClient(
+                values["url"],
+                ca_file=values["ca"],
+                client_cert_file=values["cert"],
+                client_key_file=values["key"],
+            )
+    return DynamoDBAnchorStore(client, publication_broker=publication_broker)
