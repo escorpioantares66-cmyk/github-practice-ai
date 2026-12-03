@@ -118,8 +118,12 @@ def test_broker_dispatch_exposes_only_fixed_lifecycle_operations():
         "expected_generation": 4,
         "expected_anchor_json": '{"generation":4}',
         "proposed_anchor": {"generation": 5},
+        "authority": "sandbox",
+        "candidate_checkpoint": {"sequence": 5},
     }
-    result = dispatch_broker_request(adapter, "/v1/intents/open", payload)
+    result = dispatch_broker_request(
+        adapter, "/v1/intents/open", payload, open_intent_validator=lambda _: True
+    )
     assert result == {"status": "OPEN", "intent_id": "intent-1"}
     assert adapter.calls == [("open_intent", payload)]
 
@@ -138,6 +142,8 @@ def test_broker_rejects_extra_fields_and_invalid_generation():
         "expected_generation": 4,
         "expected_anchor_json": '{"generation":4}',
         "proposed_anchor": {"generation": 5},
+        "authority": "sandbox",
+        "candidate_checkpoint": {"sequence": 5},
         "table_name": "attacker-controlled",
     }
     with pytest.raises(BrokerRequestError):
@@ -145,7 +151,9 @@ def test_broker_rejects_extra_fields_and_invalid_generation():
     payload.pop("table_name")
     payload["expected_generation"] = True
     with pytest.raises(BrokerRequestError):
-        dispatch_broker_request(adapter, "/v1/intents/open", payload)
+        dispatch_broker_request(
+            adapter, "/v1/intents/open", payload, open_intent_validator=lambda _: True
+        )
     assert adapter.calls == []
 
 
@@ -171,6 +179,7 @@ def test_mtls_broker_accepts_pinned_client_and_rejects_other_valid_client(tmp_pa
         server_key_file=str(pki["server_key"]),
         client_ca_file=str(pki["ca"]),
         allowed_client_cert_sha256={pki["client_pin"]},
+        open_intent_validator=lambda _: True,
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -188,6 +197,8 @@ def test_mtls_broker_accepts_pinned_client_and_rejects_other_valid_client(tmp_pa
             expected_generation=4,
             expected_anchor_json='{"generation":4}',
             proposed_anchor={"generation": 5},
+            authority="sandbox",
+            candidate_checkpoint={"sequence": 5},
         )
         assert result["status"] == "OPEN"
 
@@ -204,6 +215,8 @@ def test_mtls_broker_accepts_pinned_client_and_rejects_other_valid_client(tmp_pa
                 expected_generation=4,
                 expected_anchor_json='{"generation":4}',
                 proposed_anchor={"generation": 5},
+                authority="sandbox",
+                candidate_checkpoint={"sequence": 5},
             )
         assert len(adapter.calls) == 1
     finally:
