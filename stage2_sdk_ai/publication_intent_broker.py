@@ -21,6 +21,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 
+from .external_monotonic_anchor import validate_advancement
 from .publication_intent_transactions import IntentConflict, IntentUnavailable
 
 _MAX_BODY_BYTES = 1_048_576
@@ -88,6 +89,44 @@ def _validate_payload(path: str, payload: Any) -> dict[str, Any]:
         if not isinstance(payload["proof"], dict):
             raise BrokerRequestError("invalid proof")
     return payload
+
+
+def make_anchor_advancement_validator(adapter: Any) -> Callable[[dict[str, Any]], bool]:
+    """Create broker-side validation against the strongly consistent live anchor.
+
+    The broker workload must also have read-only access to the trusted audit
+    history required by validate_advancement. The publisher's local validation
+    result is never accepted as a substitute.
+    """
+    def validate(payload: dict[str, Any]) -> bool:
+        store_id = payload["store_id"]
+        item = adapter._read(adapter.anchor_table, adapter._anchor_key(store_id))
+        if not item:
+            return False
+        expected_generation = str(payload["expected_generation"])
+        expected_json = payload["expected_anchor_json"]
+        stored_json = item.get("anchor_json", {}).get("S")
+        if (
+            item.get("generation", {}).get("N") != expected_generation
+            or stored_json != expected_json
+        ):
+            return False
+        current = json.loads(stored_json)
+        checked = validate_advancement(
+            current,
+            payload["proposed_anchor"],
+            authority=payload["authority"],
+            store_id=store_id,
+            candidate_checkpoint=payload["candidate_checkpoint"],
+        )
+        return json.dumps(
+            checked, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        ) == json.dumps(
+            payload["proposed_anchor"], sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        )
+
+    return validate
 
 
 def dispatch_broker_request(
