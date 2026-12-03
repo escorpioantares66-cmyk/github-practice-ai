@@ -19,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Callable
+from typing import Any
 
 from .publication_intent_transactions import IntentConflict, IntentUnavailable
 
@@ -197,11 +197,6 @@ def create_broker_server(
     }
     if not fingerprints or any(not re.fullmatch(r"[0-9a-f]{64}", item) for item in fingerprints):
         raise BrokerRequestError("at least one valid SHA-256 client certificate pin is required")
-    if host in {"0.0.0.0", "::"}:
-        # Public binding is allowed only when deployment networking separately
-        # restricts ingress; mTLS and certificate pinning remain mandatory.
-        pass
-
     class Handler(BaseHTTPRequestHandler):
         server_version = "PublicationIntentBroker"
         sys_version = ""
@@ -264,7 +259,6 @@ def create_broker_server(
             self._respond(405, {"error": "method not allowed"})
 
     server = ThreadingHTTPServer((host, port), Handler)
-    server.adapter = adapter
     server.socket = create_server_ssl_context(
         server_cert_file=server_cert_file,
         server_key_file=server_key_file,
