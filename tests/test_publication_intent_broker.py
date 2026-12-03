@@ -55,7 +55,10 @@ def _issue_certificate(common_name, issuer, issuer_key, *, is_ca=False, san=None
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - timedelta(minutes=1))
         .not_valid_after(now + timedelta(days=2))
-        .add_extension(x509.BasicConstraints(ca=is_ca, path_length=1 if is_ca else None), critical=True)
+        .add_extension(
+            x509.BasicConstraints(ca=is_ca, path_length=1 if is_ca else None),
+            critical=True,
+        )
         .add_extension(
             x509.KeyUsage(
                 digital_signature=True, content_commitment=False, key_encipherment=True,
