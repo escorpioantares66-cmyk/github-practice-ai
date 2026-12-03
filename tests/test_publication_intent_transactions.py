@@ -366,10 +366,24 @@ def test_anchor_store_advance_uses_reserved_token_and_atomic_transaction(monkeyp
         "candidate_head_hash": "1" * 64, "candidate_created_at": 101,
     }
     client = DeterministicDynamo()
+    from stage2_sdk_ai.publication_intent_transactions import IntentTransactionAdapter
+
+    adapter = IntentTransactionAdapter(
+        client, anchor_table="anchor", intent_table="intents",
+        proof_verifier=lambda proof: proof.get("signature_valid") is True,
+        custodian_verifier=lambda proof: proof.get("custodian_verified") is True,
+    )
+
+    class TestBroker:
+        def open_intent(self, **kwargs):
+            return adapter.open_intent(**kwargs)
+
+        def commit_intent(self, **kwargs):
+            return adapter.commit_intent(**kwargs)
+
     store = DynamoDBAnchorStore(
         client, table_name="anchor", intent_table_name="intents",
-        transition_proof_verifier=lambda proof: proof.get("signature_valid") is True,
-        custodian_proof_verifier=lambda proof: proof.get("custodian_verified") is True,
+        publication_broker=TestBroker(),
     )
     current = store.bootstrap(
         floor0, authority="sandbox", store_id="s1", candidate_checkpoint=envelope(floor0)
@@ -479,7 +493,7 @@ def test_proof_rejects_fencing_token_and_transition_version_mismatch(claim, valu
         adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof)
 
 
-def test_runtime_policy_template_denies_direct_mutations_on_both_tables():
+def test_broker_policy_uses_transaction_member_permissions_and_no_api_action():
     policy_path = (
         Path(__file__).parents[1]
         / "infra"
@@ -488,14 +502,34 @@ def test_runtime_policy_template_denies_direct_mutations_on_both_tables():
     )
     policy = policy_path.read_text(encoding="utf-8")
     assert "dynamodb:GetItem" in policy
-    assert "dynamodb:TransactWriteItems" in policy
-    deny_block = policy.split("Sid: DenyNonTransactionalMutation", 1)[1]
-    for action in (
-        "dynamodb:PutItem",
-        "dynamodb:UpdateItem",
-        "dynamodb:DeleteItem",
-        "dynamodb:BatchWriteItem",
-    ):
+    assert "dynamodb:ConditionCheckItem" in policy
+    assert "dynamodb:PutItem" in policy
+    assert "dynamodb:EnclosingOperation" in policy
+    assert "TransactWriteItems" in policy
+    assert "dynamodb:TransactWriteItems" not in policy
+    deny_block = policy.split("Sid: DenyNonTransactionalItemMutation", 1)[1]
+    for action in ("dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"):
         assert action in deny_block
     assert "AnchorTableArn" in deny_block
     assert "IntentTableArn" in deny_block
+    for action in ("dynamodb:BatchWriteItem", "dynamodb:PartiQLDelete",
+                   "dynamodb:PartiQLInsert", "dynamodb:PartiQLUpdate"):
+        assert action in policy
+
+
+def test_publisher_policy_is_read_only_and_denies_transaction_members():
+    policy_path = (
+        Path(__file__).parents[1]
+        / "infra"
+        / "monotonic-anchor"
+        / "publication-intent-publisher-read-policy.yaml"
+    )
+    policy = policy_path.read_text(encoding="utf-8")
+    assert "dynamodb:GetItem" in policy
+    assert "Effect: Deny" in policy
+    for action in (
+        "dynamodb:ConditionCheckItem", "dynamodb:PutItem", "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem", "dynamodb:BatchWriteItem", "dynamodb:PartiQLDelete",
+        "dynamodb:PartiQLInsert", "dynamodb:PartiQLUpdate",
+    ):
+        assert action in policy
