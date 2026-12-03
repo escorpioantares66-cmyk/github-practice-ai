@@ -12,7 +12,7 @@ The previous runtime template mixed publisher and transaction-writer responsibil
 
 The implementation now separates identities:
 
-- `infra/monotonic-anchor/publication-intent-publisher-read-policy.yaml`: publisher `GetItem` only, with explicit Deny for `ConditionCheckItem`, item writes, batch writes, and PartiQL mutations on both protected tables.
+- `infra/monotonic-anchor/publication-intent-publisher-read-policy.yaml`: publisher `GetItem` only, with explicit Deny for `ConditionCheckItem`, item writes, batch writes, and PartiQL mutations on both protected tables. It also explicitly denies `sts:AssumeRole` and `iam:PassRole` for the broker role ARN.
 - `infra/monotonic-anchor/publication-intent-runtime-policy.yaml`: broker workload policy. It allows strongly consistent `GetItem` and allows only `ConditionCheckItem` and `PutItem` when `dynamodb:EnclosingOperation = TransactWriteItems`. It explicitly denies nontransactional item mutations and batch/PartiQL mutation paths.
 
 The transaction adapter currently constructs only `Put` and `ConditionCheck` transaction members. It does not require `UpdateItem` or `DeleteItem`; those permissions are not granted. The adapter's transaction shape remains protected by P2, not by IAM conditions.
@@ -59,12 +59,15 @@ The publisher's configured store reads these four file-path/origin settings: `AG
 
 ### Required workload and credential separation
 
-The code boundary is not, by itself, proof of workload or AWS credential isolation. Before qualification/deployment, the operating environment must enforce all of the following:
+`infra/monotonic-anchor/publication-intent-broker-role.yaml` defines a dedicated broker execution role whose trust is restricted to one separately governed workload-principal role ARN and a required external ID. The publisher policy explicitly denies assuming or passing that broker role. The broker role attaches the broker-only policy from P1.
 
-1. Run the broker as a separately governed workload (preferably a separate account or isolated compute boundary) with its own short-lived workload role.
-2. The broker process alone receives the broker role credentials through its workload identity. Do not inject those credentials, role session tokens, metadata access, or a broker role-assumption path into the publisher.
-3. The publisher receives only its read-only role and its dedicated mTLS client certificate/private key. It must not be able to read broker environment variables, process memory, task/instance credentials, secret mounts, or broker signing/verifier keys.
-4. Broker role trust must identify only the broker workload identity. The publisher must not be able to call `sts:AssumeRole` for that role, alter its trust, pass it to another workload, or change the broker's policy/configuration.
+The code boundary and templates are not, by themselves, proof of deployed credential isolation. Before qualification/deployment, the operating environment must enforce all of the following:
+
+1. Run the broker as a separately governed workload (preferably a separate account or isolated compute boundary) with its own short-lived workload identity.
+2. Set `BrokerWorkloadPrincipalArn` to that dedicated workload-principal role and configure a unique external ID only in the broker workload. Never use the publisher role as the trusted principal. Verify the workload principal can assume the broker role and that the publisher cannot.
+3. The broker process alone receives the broker role credentials through its workload identity. Do not inject those credentials, role session tokens, metadata access, or a broker role-assumption path into the publisher.
+4. The publisher receives only its read-only role and its dedicated mTLS client certificate/private key. It must not be able to read broker environment variables, process memory, task/instance credentials, secret mounts, or broker signing/verifier keys.
+5. Broker role trust must identify only the broker workload identity. The publisher policy explicitly denies `sts:AssumeRole` and `iam:PassRole` for the broker role; the publisher must also be unable to alter its trust, pass it to another workload, or change the broker's policy/configuration.
 5. Place the broker behind network controls that admit only the publisher workload's authenticated network path. mTLS and the certificate pin allow-list remain mandatory; network location alone is not authentication.
 6. Keep publisher proof issuance and custodian proof verification under separately governed keys/trust roots. The broker must not accept publisher-supplied verifier decisions or client-selected table/transaction data.
 7. Keep genesis/bootstrap authority separate. The publisher policy denies `PutItem`; the broker policy does not grant bootstrap-specific authority.
