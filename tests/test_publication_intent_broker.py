@@ -177,6 +177,44 @@ def test_broker_open_validation_uses_live_anchor_before_reservation():
     assert adapter.calls == []
 
 
+def test_broker_dispatches_only_the_three_proof_gated_transitions():
+    adapter = FakeAdapter()
+    proof = {"claims": {"action": "commit"}}
+    cases = [
+        (
+            "/v1/intents/commit",
+            {"store_id": "store-1", "intent_id": "intent-1",
+             "expected_generation": 4, "proof": proof},
+            "COMMITTED",
+        ),
+        (
+            "/v1/intents/fence",
+            {"store_id": "store-1", "intent_id": "intent-1", "proof": proof},
+            "FENCED",
+        ),
+        (
+            "/v1/intents/abandon",
+            {"store_id": "store-1", "intent_id": "intent-1", "proof": proof},
+            "ABANDONED",
+        ),
+    ]
+    for path, payload, status in cases:
+        assert dispatch_broker_request(adapter, path, payload)["status"] == status
+    assert [call[0] for call in adapter.calls] == [
+        "commit_intent", "fence_intent", "abandon_intent"
+    ]
+
+
+def test_publisher_store_has_no_local_transaction_adapter_fallback():
+    from pathlib import Path
+
+    source = (
+        Path(__file__).parents[1] / "stage2_sdk_ai" / "dynamodb_monotonic_anchor.py"
+    ).read_text(encoding="utf-8")
+    assert "IntentTransactionAdapter" not in source
+    assert "separately authenticated publication-intent broker is required" in source
+
+
 def test_broker_rejects_extra_fields_and_invalid_generation():
     adapter = FakeAdapter()
     payload = {
