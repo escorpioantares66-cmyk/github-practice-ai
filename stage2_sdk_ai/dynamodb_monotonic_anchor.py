@@ -10,13 +10,13 @@ import json
 import os
 from typing import Any, Callable
 
-from .publication_intent_broker import PublicationIntentBrokerClient
 from .external_monotonic_anchor import (
     MonotonicAnchorUnavailable,
     build_anchor,
     validate_advancement,
     verify_candidate_bundle,
 )
+from .publication_intent_broker import PublicationIntentBrokerClient
 
 TABLE_ENV = "AGENT_SANDBOX_AUDIT_ANCHOR_DYNAMODB_TABLE"
 REGION_ENV = "AGENT_SANDBOX_AUDIT_ANCHOR_AWS_REGION"
