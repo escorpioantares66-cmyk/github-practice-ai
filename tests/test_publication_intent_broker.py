@@ -125,7 +125,16 @@ def test_broker_dispatch_exposes_only_fixed_lifecycle_operations():
         adapter, "/v1/intents/open", payload, open_intent_validator=lambda _: True
     )
     assert result == {"status": "OPEN", "intent_id": "intent-1"}
-    assert adapter.calls == [("open_intent", payload)]
+    assert adapter.calls == [(
+        "open_intent",
+        {
+            "store_id": "store-1",
+            "intent_id": "intent-1",
+            "expected_generation": 4,
+            "expected_anchor_json": '{"generation":4}',
+            "proposed_anchor": {"generation": 5},
+        },
+    )]
 
     with pytest.raises(BrokerRequestError):
         dispatch_broker_request(
@@ -235,6 +244,7 @@ def test_broker_server_requires_client_cert_and_tls_12(tmp_path):
         server_key_file=str(pki["server_key"]),
         client_ca_file=str(pki["ca"]),
         allowed_client_cert_sha256={pki["client_pin"]},
+        open_intent_validator=lambda _: True,
     )
     try:
         assert isinstance(server.socket, ssl.SSLSocket)
@@ -259,5 +269,8 @@ def test_broker_conflict_is_not_translated_to_success():
                 "expected_generation": 4,
                 "expected_anchor_json": '{"generation":4}',
                 "proposed_anchor": {"generation": 5},
+                "authority": "sandbox",
+                "candidate_checkpoint": {"sequence": 5},
             },
+            open_intent_validator=lambda _: True,
         )
