@@ -25,6 +25,7 @@ from .external_monotonic_anchor import validate_advancement
 from .publication_intent_transactions import IntentConflict, IntentUnavailable
 
 _MAX_BODY_BYTES = 1_048_576
+_SOCKET_TIMEOUT_SECONDS = 10.0
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _ROUTES = {
     "/v1/intents/open": "open_intent",
@@ -215,7 +216,10 @@ class PublicationIntentBrokerClient:
         )
         try:
             with self._opener.open(request, timeout=self.timeout_seconds) as response:
-                result = json.loads(response.read(_MAX_BODY_BYTES + 1))
+                raw = response.read(_MAX_BODY_BYTES + 1)
+                if len(raw) > _MAX_BODY_BYTES:
+                    raise IntentUnavailable("broker response exceeds the configured size limit")
+                result = json.loads(raw)
         except urllib.error.HTTPError as exc:
             if exc.code == 409:
                 raise IntentConflict("broker rejected a conflicting lifecycle transition") from exc
@@ -276,6 +280,10 @@ def create_broker_server(
     class Handler(BaseHTTPRequestHandler):
         server_version = "PublicationIntentBroker"
         sys_version = ""
+
+        def setup(self) -> None:
+            super().setup()
+            self.connection.settimeout(_SOCKET_TIMEOUT_SECONDS)
 
         def log_message(self, fmt: str, *args: Any) -> None:
             # Never log request bodies, proofs, or certificate material.
