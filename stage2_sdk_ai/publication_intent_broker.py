@@ -98,6 +98,7 @@ def make_anchor_advancement_validator(adapter: Any) -> Callable[[dict[str, Any]]
     history required by validate_advancement. The publisher's local validation
     result is never accepted as a substitute.
     """
+
     def validate(payload: dict[str, Any]) -> bool:
         store_id = payload["store_id"]
         item = adapter._read(adapter.anchor_table, adapter._anchor_key(store_id))
