@@ -2,14 +2,14 @@
 
 - **Status:** Proposed plan; no AWS qualification has been performed.
 - **Tracking:** [Issue #63](https://github.com/escorpioantares66-cmyk/github-practice-ai/issues/63)
-- **Implementation under qualification:** PR #64, reviewed at SHA 980e3c54c4c75749a116306a026136c60da3a34b.
-- **Implementation baseline:** PR #62 at SHA 3794662fc4bf5e1a5eb1ae474a089a902cb1ead6.
+- **Implementation under qualification:** PR #64, reviewed at SHA `980e3c54c4c75749a116306a026136c60da3a34b`.
+- **Implementation baseline:** PR #62 at SHA `3794662fc4bf5e1a5eb1ae474a089a902cb1ead6`.
 - **Review record:** [PR #64 final conditional-pass review](https://github.com/escorpioantares66-cmyk/github-practice-ai/pull/64#pullrequestreview-6158788347).
 - **Scope:** Qualification planning and evidence criteria only. This document does not authorize AWS provisioning, IAM changes, bootstrap, deployment, merge, or production enablement.
 
 ## 1. Purpose and decision boundary
 
-This plan defines the evidence required to close the four deployment qualification gates tracked by Issue #63. It addresses actual AWS transaction behaviour, effective authorization, bootstrap/runtime separation, and independent publisher/custodian cryptographic authority.
+This plan defines the evidence required to close the four deployment qualification gates tracked by Issue #63. It addresses actual AWS authorization, bootstrap/runtime separation, DynamoDB transaction behaviour, and independent publisher/custodian cryptographic authority.
 
 The conditional-pass review of PR #64 is limited to the non-deployment remediation scope. Repository tests and GitHub Actions do not establish real DynamoDB behaviour, effective AWS permissions, principal separation, or independent cryptographic authority.
 
@@ -19,11 +19,11 @@ The conditional-pass review of PR #64 is limited to the non-deployment remediati
 
 The reviewed PR #64 head is:
 
-- 980e3c54c4c75749a116306a026136c60da3a34b
+- `980e3c54c4c75749a116306a026136c60da3a34b`
 
 The PR #62 implementation baseline is:
 
-- 3794662fc4bf5e1a5eb1ae474a089a902cb1ead6
+- `3794662fc4bf5e1a5eb1ae474a089a902cb1ead6`
 
 Before qualification begins:
 
@@ -38,6 +38,7 @@ Changes to implementation, policy, schema, identity, or verifier configuration a
 ## 3. Authorization and safety boundaries
 
 This plan does **not** authorize:
+
 - Creating or modifying AWS accounts, roles, policies, tables, keys, or other resources.
 - Attaching or changing IAM policies or trust relationships.
 - Running genesis/bootstrap or initializing a live anchor.
@@ -53,74 +54,107 @@ Use least-privilege, short-lived test credentials. Never put credentials or priv
 
 Each gate is independent. A gate is **PASS** only when its required evidence is linked from Issue #63, acceptance criteria are met, and the result is reviewed. Otherwise it remains OPEN or is marked FAIL. Documentation, static template checks, mocks, and unit tests alone do not qualify a deployment gate.
 
-### Q1 — Effective IAM permissions and direct-write bypass
+### Q1 — Effective IAM permissions and transaction-path confinement
 
-**Objective:** Prove that the actual publisher runtime identity cannot mutate anchor, intent, or CURRENT rows through direct write APIs, and can perform only the intended transaction path.
+**Objective:** Prove that the actual publisher runtime identity cannot mutate anchor, intent, or CURRENT rows through nontransactional write APIs; can perform the intended transactional lifecycle; and cannot use transaction permissions to bypass the adapter's lifecycle invariants.
+
+**Important authorization distinction**
+
+DynamoDB does not authorize `TransactWriteItems` through a standalone `dynamodb:TransactWriteItems` IAM action. The transaction's individual operations are authorized using their underlying item-level actions: `dynamodb:ConditionCheckItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`, and `dynamodb:DeleteItem`. The `dynamodb:EnclosingOperation` condition key can scope those item permissions to `TransactWriteItems`.
+
+Therefore:
+
+- A policy statement granting `dynamodb:TransactWriteItems` is not a valid substitute for the underlying item-level permissions.
+- An unconditional explicit Deny on `PutItem`, `UpdateItem`, or `DeleteItem` also denies those operations when they are members of an otherwise intended transaction.
+- Transaction-scoped item permissions can distinguish transaction calls from nontransactional calls. They do **not** validate the business meaning or permitted shape of a transaction. A caller allowed to submit transactions may be able to construct a different transaction against resources/keys within its authorization scope.
+
+The current policy template at the PR #64 baseline must be corrected and reviewed before Q1 execution. This plan does not change that template. The template currently uses the standalone `dynamodb:TransactWriteItems` action and unconditionally denies item-level write actions; do not treat it as a qualified or deployable policy.
 
 **Procedure**
-1. Identify the qualification account, Region, table ARNs, publisher runtime role, and every credential/assumption path.
-2. Collect the effective authorization context: identity policies, trust policies, resource policies, permissions boundaries, session policies, SCPs, and endpoint policies where applicable.
-3. Evaluate permissions for both protected tables and relevant actions, including direct Put/Update/Delete and batch-write APIs, plus intended reads and TransactWriteItems.
-4. Attempt prohibited direct mutations with the actual runtime role in the isolated environment, including single-item and batch variants where supported.
-5. Verify intended transaction operations are allowed only for intended resources; verify unrelated resources are denied.
-6. Inspect CloudTrail or equivalent service-side evidence for caller identity, action, resource, and outcome.
-7. Repeat through each supported runtime credential acquisition path.
+
+1. Identify the qualification account, Region, table ARNs, publisher runtime role, all credential/assumption paths, and every principal that can access the protected records.
+2. **Correct and statically validate the runtime policy template before creating or attaching any policy.** Replace the unsupported standalone transaction action with the underlying item-level actions required by the adapter, including `ConditionCheckItem` and only the required Put/Update/Delete operations. Scope the intended item-level permissions to `dynamodb:EnclosingOperation = TransactWriteItems` using the documented condition-key semantics.
+3. Do not apply an unconditional Deny to item-level actions required inside transactions. If explicit Deny statements are used to make the nontransactional boundary robust against other Allows, condition them so they target calls outside `TransactWriteItems` (for example, absence of the enclosing-operation context); separately deny batch and PartiQL write paths that are not part of the approved adapter protocol. Validate every condition against the current DynamoDB Service Authorization Reference and actual policy evaluation.
+4. Re-read the corrected policy and perform static checks for unsupported IAM action names, missing underlying actions, unintended wildcard resources, incorrect table/index ARNs, condition-key typos, and accidental permission expansion. Obtain an independent policy review before any live qualification.
+5. Collect the complete effective authorization context: identity policies, trust policies, resource policies, permissions boundaries, session policies, SCPs, VPC endpoint policies where applicable, and credential acquisition paths.
+6. Evaluate permissions for both protected tables and relevant APIs. Include direct `PutItem`, `UpdateItem`, `DeleteItem`, `BatchWriteItem`, and applicable PartiQL write operations, plus the intended transactional item actions.
+7. With the actual runtime identity in the isolated environment, attempt prohibited nontransactional single-item and batch mutations. Confirm they are denied.
+8. Exercise each intended adapter lifecycle transaction (reservation, commit, fence, and abandonment where applicable). Confirm the legitimate transaction is authorized and succeeds when its application-level conditions are valid.
+9. Attempt crafted, unauthorized `TransactWriteItems` requests using the runtime identity. Include attempts to modify protected anchor, intent, and CURRENT records outside the adapter's permitted lifecycle transitions, omit or weaken required conditions, target another intent, or bypass the expected state/version/token checks.
+10. For each crafted transaction, determine whether IAM itself denies it. If IAM cannot distinguish the permitted transaction shape from the crafted request, document that limitation explicitly and verify a compensating boundary: the untrusted publisher must not possess direct DynamoDB write credentials/permissions, and writes must pass through a separately protected trusted broker or equivalent enforcement component that exposes only validated lifecycle operations. Verify the publisher cannot invoke the broker's underlying write credentials or bypass its validation path. Do not claim that `dynamodb:EnclosingOperation` enforces business invariants.
+11. Inspect CloudTrail or equivalent service-side evidence for caller identity, API operation, resource, and outcome. Repeat through every supported runtime credential acquisition path.
 
 **Acceptance criteria**
-- Every direct row-mutation path against both protected tables is denied to the publisher runtime role.
-- Required read and transaction operations are allowed only within intended resource scope.
-- No role assumption, wildcard resource, inherited permission, resource policy, or policy layer reintroduces a bypass.
+
+- The runtime policy template has been corrected, statically validated, and independently reviewed before Q1 execution; the exact policy version tested is recorded.
+- The effective permissions deny all tested nontransactional direct-mutation paths against both protected tables, including relevant batch/PartiQL paths.
+- Required item-level actions are permitted only for the intended transaction operation and exact resource scope; the policy does not accidentally block valid lifecycle transactions.
+- All intended reservation, commit, fence, and abandonment transaction paths succeed when their conditions are valid and fail when their conditions are invalid.
+- Crafted transactions that attempt to violate lifecycle invariants are denied by a demonstrated authorization boundary. If IAM cannot enforce transaction shape, a separate trusted broker/enforcement boundary is implemented and tested; a written assertion alone is insufficient.
+- The publisher cannot retrieve or use the broker's underlying write credentials, assume its role, or call an alternate write path.
+- No role assumption, wildcard resource, inherited permission, resource policy, session policy, or other policy layer reintroduces a bypass.
 - Service-side evidence matches expected callers and outcomes.
-- Exact role and policy versions tested are recorded.
 
 **Evidence**
-- Sanitized account/Region, role, and table inventory.
-- Effective-policy evaluations and policy documents/version identifiers.
-- Action × resource test matrix with expected and observed results.
-- Sanitized service-side evidence for representative allowed and denied attempts.
-- Reviewer conclusion and residual limitations.
 
-**Fail/stop:** Any direct mutation succeeds; effective permissions cannot be reconstructed; an identity path is untested; or environment isolation is uncertain.
+- Sanitized account/Region, role, table, broker (if used), and credential-path inventory.
+- Corrected policy template, static-validation output, independent policy review, deployed policy documents/version identifiers, and effective-policy evaluations.
+- Action × resource × enclosing-operation test matrix with expected and observed results.
+- Positive evidence for intended lifecycle transactions and negative evidence for direct and crafted transaction attempts.
+- Service-side evidence for representative allowed and denied attempts.
+- If a broker is required: its trust boundary, interface, validation tests, credential isolation evidence, and bypass tests.
+- Reviewer conclusion, limitations, and residual risks.
+
+**Fail/stop:** Any prohibited direct mutation succeeds; a crafted transaction can violate lifecycle invariants without a verified compensating boundary; the intended lifecycle transaction is blocked; effective permissions cannot be reconstructed; an identity path is untested; the policy template remains technically incorrect; or environment isolation is uncertain.
 
 ### Q2 — Bootstrap/runtime principal separation
 
 **Objective:** Prove genesis/bootstrap authority is separate from ordinary publisher runtime authority, and runtime credentials cannot acquire or exercise bootstrap privileges.
 
 **Procedure**
-1. Inventory bootstrap, publisher runtime, operator, and break-glass identities.
-2. Document trust relationships, credential issuance, session duration, approval/MFA controls where applicable, and role-assumption paths.
-3. Verify the runtime role cannot assume the bootstrap identity and has no bootstrap permissions.
-4. Verify bootstrap credentials are unavailable to the runtime process, environment, task role, instance profile, and credential chain.
-5. Attempt bootstrap actions using runtime credentials and confirm denial.
-6. Verify the bootstrap identity can perform only explicitly scoped genesis actions in the disposable environment.
-7. Verify bootstrap authority is not retained, passed to, or automatically assumed by runtime after initialization.
-8. Inspect audit events and review emergency/recovery paths for privilege collapse.
+
+1. Inventory bootstrap, publisher runtime, broker (if used), operator, and break-glass identities.
+2. Derive a bootstrap action/resource allow-list from the actual genesis procedure. For every permitted action, record the exact resource ARN, required condition, expected state transition, and reason it is necessary. Exclude wildcard resources/actions unless a documented AWS service constraint makes one unavoidable and an independent reviewer accepts the residual scope.
+3. Document trust relationships, credential issuance, session duration, approval/MFA controls where applicable, and every role-assumption or credential-provider path.
+4. Verify the runtime role cannot assume the bootstrap identity and has no bootstrap permissions, including through resource policies, session policies, inherited roles, or alternate credentials.
+5. Verify bootstrap credentials are unavailable to the runtime process, environment, task role, instance profile, build/deployment pipeline, broker, and credential chain.
+6. Attempt each bootstrap action using runtime credentials and confirm denial.
+7. In the disposable environment, verify the bootstrap identity can perform only the allow-listed genesis actions and cannot perform ordinary runtime lifecycle operations unless explicitly required and separately approved.
+8. Define the post-genesis disposition before execution: revoke/disable or remove bootstrap credentials and unnecessary trust; prevent new sessions; and address already-issued sessions using a documented, testable invalidation or expiry control. If a bootstrap role must remain for recovery, keep it disabled or separately gated, with explicit reauthorization, short-lived credentials, and auditable break-glass controls.
+9. Verify post-bootstrap runtime operation does not retain, pass, or automatically assume bootstrap authority. Test both newly issued and any still-valid pre-existing sessions within the documented session lifetime.
+10. Inspect audit events and review emergency/recovery paths for privilege collapse.
 
 **Acceptance criteria**
-- Runtime cannot assume, retrieve, or exercise bootstrap credentials or permissions.
-- Bootstrap is separately controlled and limited to approved genesis operations.
-- Runtime remains within its runtime policy boundary.
-- Audit evidence distinguishes bootstrap from runtime activity.
+
+- A reviewed, exact bootstrap action/resource allow-list exists and matches the executed genesis procedure.
+- Runtime cannot assume, retrieve, or exercise bootstrap credentials or permissions through any tested path.
+- Bootstrap is separately controlled, least-privileged, and limited to approved genesis operations.
+- Post-genesis credentials and trust are revoked/disabled or retained only behind a separately approved, tested, auditable recovery control; active-session handling is documented and verified.
+- Audit evidence distinguishes bootstrap, runtime, broker, and operator activity.
 - No shared long-lived credential or hidden fallback bridges the identities.
 
 **Evidence**
-- Principal and trust-relationship diagram.
-- Sanitized IAM role/trust policies and permission evaluations.
-- Runtime credential-chain review.
-- Negative assumption/bootstrap tests and service-side audit evidence.
-- Reviewer sign-off on emergency access.
 
-**Fail/stop:** Runtime can obtain bootstrap authority; bootstrap credentials are accessible to runtime; shared credentials prevent attribution; or bootstrap actions are not bounded.
+- Principal and trust-relationship diagram, including credential-provider and session paths.
+- Bootstrap allow-list with action, resource, condition, and justification.
+- Sanitized IAM role/trust policies and effective permission evaluations.
+- Runtime credential-chain review and negative assumption/bootstrap tests.
+- Post-genesis revocation/disablement or retained-recovery-control evidence, including active-session treatment.
+- Service-side audit evidence and reviewer sign-off on emergency access.
+
+**Fail/stop:** Runtime can obtain bootstrap authority; bootstrap credentials are accessible to runtime; shared credentials prevent attribution; bootstrap actions exceed the allow-list; or post-genesis authority remains usable without an explicitly reviewed recovery control.
 
 ### Q3 — Real DynamoDB transaction qualification
 
-**Objective:** Verify atomicity, conditional-write, concurrency, cancellation, and ambiguous-outcome assumptions against actual DynamoDB rather than only the deterministic transaction model.
+**Objective:** Verify atomicity, conditional-write, concurrency, cancellation, retry, and ambiguous-outcome assumptions against actual DynamoDB rather than only the deterministic transaction model.
 
 **Preconditions**
+
 - Disposable tables matching required key schema, item shapes, and relevant configuration.
-- Recorded AWS Region, table ARNs, SDK/runtime versions, retry settings, and transaction client settings.
+- Recorded AWS Region, table ARNs, SDK/runtime and harness versions, retry configuration, and transaction client settings.
 - Isolated test identities with only required permissions.
-- A harness capable of injecting client-side response loss without changing server-side transaction semantics.
+- A harness capable of suppressing client-observed responses after a request reaches the service, without changing server-side transaction semantics.
+- A documented retry experiment profile. For response-loss attribution, first use a controlled single-attempt profile (or an equivalent instrumented transport) so automatic SDK retries cannot obscure whether the first request committed. Then run a separate test with the production-intended retry configuration.
 
 **Scenario matrix**
 
@@ -131,91 +165,118 @@ Each gate is independent. A gate is **PASS** only when its required evidence is 
 | Commit vs fence | Race valid commit against valid fence for one OPEN intent. | At most one terminal transition succeeds; anchor advances only on commit. |
 | Delayed commit | Attempt commit after fence, abandonment, or replacement. | Conditional transaction fails; stale attempt does not advance anchor. |
 | Exact anchor condition | Keep generation constant but alter stored anchor JSON. | Condition rejects mismatched bytes. |
-| Transaction cancellation | Exercise conditional-check and transaction cancellation outcomes. | Caller classifies safely and reconciles; no blind retry. |
-| Lost reservation response | Service commits reservation, client response is suppressed. | Strongly consistent reads recover exact still-OPEN reservation without a second reservation. |
+| Transaction cancellation | Exercise condition-check and transaction cancellation outcomes. | Caller classifies safely and reconciles; no blind retry. |
+| Lost reservation response | Service commits reservation, client response is suppressed. | Strongly consistent reads recover the exact still-OPEN reservation without a second reservation. |
 | Lost commit response | Service commits, client response is suppressed. | Reconciliation establishes COMMITTED only from exact proof hash and proposed anchor generation/payload. |
-| Lost fence/abandon response | Service commits terminal transition, response is suppressed. | Reconciliation establishes exact terminal state and proof hash. |
-| Request-token window | Repeat operation after the 10-minute ClientRequestToken window. | Durable intent state and conditional writes, not token retention, prevent duplicate/conflicting transitions. |
+| Lost fence/abandon response | Service commits terminal transition, response is suppressed. | Reconciliation establishes the exact terminal state and proof hash. |
+| SDK retry behaviour | Repeat response-loss cases with controlled single-attempt and intended retry profiles. | Attempt count, retry decisions, request IDs, client request token, and final service state distinguish a retry from reconciliation. |
+| Request-token window | Repeat an identical request with the same ClientRequestToken inside and after its documented 10-minute idempotency window; separately test changed parameters with a reused token. | Token idempotency is treated as time-bounded request protection, not durable operation identity; persisted intent state and conditions prevent duplicate/conflicting transitions. |
 | Token progression / ABA | Fence/abandon and create successive intents. | Fencing counter progresses monotonically and is never reset or reused. |
 | Replay/conflicting replay | Replay identical proof, then conflicting proof for same transition. | Identical replay follows documented reconciliation; conflicting replay fails closed. |
 
-For every scenario, record initial state and inputs, execute and timestamp operations, read back authoritative state with strongly consistent reads where supported, compare anchor/intent/CURRENT records against invariants, and preserve sanitized service responses and logs. Repeat race scenarios and record iteration counts and failures. Distinguish client-observed errors from confirmed service-side outcomes.
+For every scenario, record initial state and inputs, operation timestamps, SDK attempt/retry count, client request token, AWS request IDs for each observed attempt, and authoritative final state. Use strongly consistent reads where supported. Compare anchor/intent/CURRENT records against invariants and preserve sanitized service responses and logs. Repeat race scenarios and record iteration counts and failures. Distinguish client-observed errors from confirmed service-side outcomes.
+
+The response-loss harness must state precisely where the response is suppressed (for example, after the service response is received by the test transport but before the caller processes it). Do not label a client timeout as proof that the service committed. Establish commit status from authoritative persisted state and service-side evidence.
 
 **Acceptance criteria**
+
 - All atomicity and conditional-write invariants in the implementation document hold against real DynamoDB.
 - No race permits two current reservations or stale anchor advancement.
 - Ambiguous outcomes reconcile only from authoritative persisted state; unresolved outcomes fail closed.
 - Cancellation responses are classified without assuming every cancellation has the same cause.
-- Durable recovery works independently of the 10-minute request-token window.
+- The single-attempt experiment proves response-loss recovery independently of automatic SDK retries; the configured-retry experiment separately proves safe behaviour under the intended SDK retry policy.
+- Evidence records each attempt and its request ID where available, retry configuration, retry count, and ClientRequestToken use.
+- Durable recovery works independently of the 10-minute request-token window; changed-parameter token reuse is handled safely.
 - Fencing counters/tokens remain monotonic across terminal transitions and replacement intents.
 - Service-specific assumptions are evidenced and documented.
 
 **Evidence**
+
 - Sanitized table definitions/configuration.
-- Exact SDK/runtime and harness versions.
-- Scenario results, iteration counts, timestamps, and request IDs.
-- Sanitized DynamoDB responses and consistent-read snapshots.
-- Injected response-loss logs.
+- Exact SDK/runtime, harness, transport, and retry configuration/version.
+- Scenario results, iteration counts, timestamps, attempt counts, request IDs, and ClientRequestToken values (or safely redacted identifiers).
+- Sanitized DynamoDB responses and strongly consistent read snapshots.
+- Injected response-loss logs showing the suppression point.
 - Defect records, fixes, rerun results, and independent reviewer conclusion.
 
-**Fail/stop:** Any invariant violation, unexpected stale write, unreconciled ambiguous outcome, undocumented service assumption, or use of production resources.
+**Fail/stop:** Any invariant violation, unexpected stale write, unreconciled ambiguous outcome, unobservable retry behaviour, undocumented service assumption, or use of production resources.
 
 ### Q4 — Independent publisher/custodian cryptographic authority
 
-**Objective:** Establish that publisher authorization and custodian attestation use genuinely independent cryptographic authorities, not merely different callback objects.
+**Objective:** Establish that publisher authorization and custodian attestation use genuinely independent cryptographic authorities and independently governed control domains, not merely different callback objects, key labels, or key IDs.
+
+**Threat model and independence definition**
+
+Before testing, document the compromise domains that the design is intended to separate:
+
+- Publisher signing key or publisher runtime compromise.
+- Custodian signing key or custodian verifier compromise.
+- Shared operator, administrator, or cloud-account administrator compromise.
+- Key-management/control-plane administrator compromise.
+- Build, deployment, CI, configuration, or verifier-update supply-chain compromise.
+- Shared host, workload, credential-provider, or secrets-access compromise.
+
+For each domain, state which authority it can invoke, which keys it can use or administer, which trust configuration it can change, and whether it can cause both required attestations to validate. Independence means that compromise of either signing authority alone cannot mint the other authority's valid attestation, and that no single routine operator or shared administrative path can silently create or substitute both authorities. If a shared higher-level administrator can control both, that residual common-mode risk must be explicitly identified and either removed or accepted by the authorized risk owner; it must not be described as full independence.
 
 **Procedure**
-1. Define publisher signing and custodian receipt/quorum authorities.
-2. Define trust roots, accepted algorithms/key types, identity mapping, key identifiers, rotation, and revocation.
+
+1. Define publisher signing and custodian receipt/quorum authorities, their distinct responsibilities, and the exact claims each is permitted to attest.
+2. Define trust roots, accepted algorithms/key types, identity mapping, key identifiers, rotation, revocation, and verifier configuration ownership.
 3. Use test keys and test trust roots only.
-4. Verify distinct key material and independently controlled trust roots or authorization paths.
-5. Review separate custody and administrative control, access controls, and audit trails.
-6. Confirm configured verifier identities map to the intended authorities and reject missing, duplicate, or mis-mapped trust configuration.
-7. Test correct and incorrect action, store ID, intent ID, expected generation, transition version, fencing token, exact anchor JSON hashes, freshness, and nonce claims.
-8. Test invalid signatures, wrong authority/key ID, malformed or out-of-scope claims, stale/future timestamps, replay, revoked keys, and rotated keys.
-9. Demonstrate that publisher-only compromise cannot create a valid custodian attestation, and vice versa, under the documented trust model.
-10. Verify rotation/revocation effects within documented operational bounds, including cached verifier/configuration behaviour.
-11. Record public key fingerprints/key IDs and trust configuration identifiers only; never record private keys or secrets.
+4. Verify distinct private key material and independently governed trust roots or authorization paths. Distinct key IDs or verifier callback objects alone are insufficient.
+5. Review key custody, administrative control, key creation/deletion/rotation permissions, signing permissions, verifier configuration permissions, and audit trails. Where a managed key service is used, distinguish key-use permissions from key-administration and policy-administration permissions.
+6. Map each administrative and operational principal to the compromise domains above. Verify publisher operators cannot administer or invoke custodian signing authority, and custodian operators cannot administer or invoke publisher signing authority, except for explicitly documented and separately approved break-glass procedures.
+7. Confirm configured verifier identities map to the intended authorities and reject missing, duplicate, or mis-mapped trust configuration.
+8. Test correct and incorrect action, store ID, intent ID, expected generation, transition version, fencing token, exact anchor JSON hashes, freshness, and nonce claims.
+9. Test invalid signatures, wrong authority/key ID, malformed or out-of-scope claims, stale/future timestamps, replay, revoked keys, and rotated keys.
+10. Demonstrate separately that publisher-only compromise cannot create a valid custodian attestation and custodian-only compromise cannot create a valid publisher authorization, under the documented threat model.
+11. Exercise rotation and revocation, including propagation bounds, cached verifier/configuration behaviour, and treatment of in-flight or previously issued proofs.
+12. Record public key fingerprints/key IDs and trust configuration identifiers only; never record private keys or secrets.
 
 **Acceptance criteria**
-- Publisher and custodian use distinct key material with independent custody/control.
+
+- Publisher and custodian use distinct key material with separately controlled custody.
 - Trust roots or authorization paths are independently governed and auditable.
-- Each verifier validates only its assigned authority.
+- Key-use, key-administration, trust-root administration, and verifier-configuration permissions are separately identified; any common administrator or common-mode control is disclosed and risk-assessed.
+- Each verifier validates only its assigned authority and cannot silently substitute the other authority's trust configuration.
 - Proof claims are cryptographically bound to exact transition scope and freshness requirements.
-- Replay, revocation, rotation, and misconfiguration tests fail closed.
-- Evidence demonstrates operational independence, not merely different names or object identities.
+- Replay, revocation, rotation, cache invalidation, and misconfiguration tests fail closed within documented operational bounds.
+- Evidence demonstrates operational independence against the stated compromise scenarios, not merely different names, callback objects, key IDs, or key material under common unrestricted control.
 
 **Evidence**
-- Trust-boundary and key-custody design.
-- Public key fingerprints/key IDs and trust-root identifiers.
-- Sanitized verifier configuration and authority mapping.
-- Positive/negative signature and receipt test results.
-- Rotation/revocation exercise results and audit records.
-- Independent security review of the compromise-separation argument.
 
-**Fail/stop:** Shared private key material or uncontrolled shared custody; one authority can mint both attestations; verifier mapping/revocation is ambiguous; or private key material is exposed.
+- Threat model and compromise-domain matrix, with each scenario mapped to controls and tests.
+- Trust-boundary and key-custody design.
+- Public key fingerprints/key IDs and trust-root/configuration identifiers.
+- Sanitized verifier configuration, authority mapping, and administrative permission matrix.
+- Positive/negative signature and receipt test results, including publisher-only and custodian-only compromise simulations.
+- Rotation/revocation exercise results, cache/propagation measurements, and audit records.
+- Independent security review of the compromise-separation argument and documented residual-risk decision.
+
+**Fail/stop:** Shared private key material or uncontrolled shared custody; one signing authority can mint both attestations; a single routine administrator can silently substitute both authorities without detection; verifier mapping/revocation is ambiguous; compromise tests do not demonstrate the claimed separation; or private key material is exposed.
 
 ## 5. Execution order and dependencies
 
 Recommended order:
 
-1. **Q1 — Effective IAM and bypass verification.** Establish the actual authorization boundary.
-2. **Q2 — Bootstrap/runtime separation.** Confirm runtime cannot obtain genesis authority.
+1. **Q1 — Effective IAM and transaction-path confinement.** Correct and review the policy template first, then establish the actual authorization and transaction-shape boundary.
+2. **Q2 — Bootstrap/runtime separation.** Confirm runtime cannot obtain genesis authority and post-genesis bootstrap access is removed or separately gated.
 3. **Q3 — DynamoDB transaction qualification.** Exercise the service after identities and permissions are bounded.
 4. **Q4 — Cryptographic authority qualification.** Establish independent keys, trust paths, custody, rotation, and revocation.
-5. **Integrated adversarial run.** With Q1–Q4 individually passing, test the exact intended runtime identity, tables, and test trust configuration. Include unauthorized direct-write attempts, stale commit after fence, concurrent reservation, ambiguous response recovery, and invalid/revoked custodian proof.
+5. **Integrated adversarial run.** With Q1–Q4 individually passing, test the exact intended runtime identity, tables, broker (if used), and test trust configuration. Include unauthorized direct-write attempts, crafted transaction attempts, stale commit after fence, concurrent reservation, ambiguous response recovery under controlled and configured retries, bootstrap denial, and invalid/revoked custodian proof.
 
-This ordering is a risk-control recommendation, not a claim that all gates are technically independent. If environment dependencies require another order, document why and preserve prerequisite controls.
+This ordering is a risk-control recommendation, not a claim that all gates are technically independent. If environment dependencies require another order, document why and preserve prerequisite controls. Q1 policy correction and independent review are mandatory prerequisites to any Q1 live authorization test.
 
 ## 6. Evidence record and status tracking
 
 Maintain one evidence bundle per gate and link it from Issue #63. Each bundle must include:
+
 - Gate ID and scope.
 - Exact implementation SHA and configuration/policy versions.
 - Environment identity (account, Region, resource identifiers; redact sensitive values in public records).
 - Operator, reviewer, and start/end timestamps.
 - Procedure and expected outcomes.
-- Actual results, including failures and retries.
+- Actual results, including failures, retries, request IDs, and service-side outcomes.
 - Raw evidence locations and integrity hashes.
 - Deviations, limitations, defects, and remediation links.
 - Explicit PASS / FAIL / OPEN decision with reviewer rationale.
@@ -224,34 +285,48 @@ Use this status table in Issue #63; update only after evidence review:
 
 | Gate | Current status | Closure condition |
 |---|---|---|
-| Q1 — Effective IAM / direct-write bypass | OPEN | Direct mutations denied; intended permissions scoped and independently verified. |
-| Q2 — Bootstrap/runtime separation | OPEN | Runtime cannot obtain bootstrap authority; bootstrap is separately controlled and auditable. |
-| Q3 — Real DynamoDB qualification | OPEN | Required transaction, race, cancellation, recovery, and fencing scenarios pass against the real service. |
-| Q4 — Cryptographic trust separation | OPEN | Independent keys, trust roots/paths, custody, rotation, revocation, and negative tests evidenced. |
+| Q1 — Effective IAM / transaction-path confinement | OPEN | Corrected and reviewed IAM template; direct writes denied; intended transactions allowed; crafted transaction bypass denied or a separately enforced broker boundary verified. |
+| Q2 — Bootstrap/runtime separation | OPEN | Exact bootstrap allow-list verified; runtime cannot obtain bootstrap authority; post-genesis credentials/trust revoked or separately gated and auditable. |
+| Q3 — Real DynamoDB qualification | OPEN | Required transaction, race, cancellation, response-loss, retry, recovery, and fencing scenarios pass against the real service. |
+| Q4 — Cryptographic trust separation | OPEN | Threat model and compromise domains tested; independent keys, trust paths, custody, administration, rotation, and revocation evidenced. |
 
 No gate is passed by this plan. No AWS qualification is claimed to have been executed.
 
 ## 7. Integrated qualification exit criteria
 
 Integrated qualification is complete only when:
+
 1. Q1–Q4 each have reviewed PASS decisions and complete evidence bundles.
 2. The integrated adversarial run passes with the exact intended configuration and identities.
 3. No unresolved Critical or High security findings remain in the qualified scope.
 4. Medium/Low findings are remediated or have explicit, reviewed risk acceptance by the authorized owner.
 5. Exact implementation SHA and relevant configuration versions are frozen and recorded.
-6. Exclusions and residual risks are stated clearly.
+6. Exclusions, common-mode risks, and residual risks are stated clearly.
 
 After qualification, prepare separate decision records for:
+
 - Whether PR #64 is eligible to merge.
 - Whether deployment to a non-production environment is authorized.
 - Whether production enablement is authorized.
 
 These are separate decisions requiring explicit approval. Passing qualification does not authorize any of them.
 
-## 8. Current disposition
+## 8. References
+
+The IAM and service-specific procedures must be checked against current AWS documentation at execution time:
+
+- [Using IAM with DynamoDB transactions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis-iam.html) — underlying item-level permissions and `dynamodb:EnclosingOperation`.
+- [DynamoDB actions, resources, and condition keys](https://docs.aws.amazon.com/service-authorization/latest/reference/list_dynamodb.html) — supported IAM actions and condition keys.
+- [TransactWriteItems API](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItems.html) — transaction request shape and atomicity.
+- [DynamoDB transaction behaviour](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html) — isolation and transaction conflict behaviour.
+
+AWS documentation can change; preserve the documentation version/access date used for the qualification evidence.
+
+## 9. Current disposition
 
 - PR #64 remains open and unmerged.
 - The reviewed PR #64 SHA remains the reference baseline unless a new SHA is explicitly reviewed.
 - Q1–Q4 remain OPEN until evidence is produced and reviewed.
+- The policy-template correction and independent policy review described under Q1 have **not** been performed by this documentation revision.
 - This plan creates or modifies no AWS resources, IAM policies, bootstrap state, or deployed runtime.
 - Production enablement remains blocked pending qualification and a separate authorization decision.
