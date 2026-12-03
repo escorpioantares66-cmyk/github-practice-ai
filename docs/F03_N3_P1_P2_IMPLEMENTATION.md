@@ -55,6 +55,8 @@ Static repository tests are supporting evidence only. They do not prove effectiv
 
 `DynamoDBAnchorStore.advance` now requires an injected broker implementing `open_intent` and `commit_intent`. The former in-process transaction-adapter fallback has been removed from the publisher advancement path. The publisher performs read-only anchor reads and submits typed lifecycle requests to the broker. The broker must be configured with `make_anchor_advancement_validator(adapter)` (or an independently reviewed equivalent); a permissive callback such as `lambda _: True` is test-only and is not an acceptable deployment configuration.
 
+The publisher's configured store reads these four file-path/origin settings: `AGENT_SANDBOX_AUDIT_PUBLICATION_BROKER_URL`, `AGENT_SANDBOX_AUDIT_PUBLICATION_BROKER_CA_FILE`, `AGENT_SANDBOX_AUDIT_PUBLICATION_BROKER_CLIENT_CERT_FILE`, and `AGENT_SANDBOX_AUDIT_PUBLICATION_BROKER_CLIENT_KEY_FILE`. Partial configuration fails closed. The client key file must be mounted read-only to the publisher workload and must not be a broker AWS credential or verifier key.
+
 ### Required workload and credential separation
 
 The code boundary is not, by itself, proof of workload or AWS credential isolation. Before qualification/deployment, the operating environment must enforce all of the following:
