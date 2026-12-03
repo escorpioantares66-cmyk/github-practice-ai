@@ -41,14 +41,20 @@ Resources:
             Effect: Deny
             Action:
               - dynamodb:PutItem
-              - dynamodb:UpdateItem
-              - dynamodb:DeleteItem
             Resource:
               - !Ref AnchorTableArn
               - !Ref IntentTableArn
             Condition:
               StringNotEquals:
                 dynamodb:EnclosingOperation: TransactWriteItems
+          - Sid: DenyUnsupportedItemMutationActions
+            Effect: Deny
+            Action:
+              - dynamodb:UpdateItem
+              - dynamodb:DeleteItem
+            Resource:
+              - !Ref AnchorTableArn
+              - !Ref IntentTableArn
           - Sid: DenyBatchAndPartiQLMutation
             Effect: Deny
             Action:
