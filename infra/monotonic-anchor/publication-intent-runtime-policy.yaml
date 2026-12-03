@@ -1,5 +1,8 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Least-privilege runtime policy for atomic publication intent and anchor advancement. Attach only to the publisher runtime role; genesis bootstrap uses a separate role.
+Description: >-
+  Least-privilege DynamoDB policy for the isolated publication-intent broker.
+  Attach only to the broker workload role. The publisher receives the separate
+  read-only policy. Genesis/bootstrap authority is separate and is not granted here.
 Parameters:
   AnchorTableArn:
     Type: String
@@ -11,31 +14,48 @@ Resources:
   PublicationIntentRuntimePolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:
-      Description: Reads anchor/intent records and advances only via DynamoDB transactions; denies direct row mutation.
+      Description: Broker-only reads and transaction-scoped ConditionCheck/Put actions.
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          - Sid: ConsistentReads
+          - Sid: BrokerConsistentReads
             Effect: Allow
             Action:
               - dynamodb:GetItem
             Resource:
               - !Ref AnchorTableArn
               - !Ref IntentTableArn
-          - Sid: AtomicLifecycleTransactions
+          - Sid: BrokerTransactionMembersOnly
             Effect: Allow
             Action:
-              - dynamodb:TransactWriteItems
+              - dynamodb:ConditionCheckItem
+              - dynamodb:PutItem
             Resource:
               - !Ref AnchorTableArn
               - !Ref IntentTableArn
-          - Sid: DenyNonTransactionalMutation
+            Condition:
+              ForAnyValue:StringEquals:
+                dynamodb:EnclosingOperation:
+                  - TransactWriteItems
+          - Sid: DenyNonTransactionalItemMutation
             Effect: Deny
             Action:
               - dynamodb:PutItem
               - dynamodb:UpdateItem
               - dynamodb:DeleteItem
+            Resource:
+              - !Ref AnchorTableArn
+              - !Ref IntentTableArn
+            Condition:
+              StringNotEquals:
+                dynamodb:EnclosingOperation: TransactWriteItems
+          - Sid: DenyBatchAndPartiQLMutation
+            Effect: Deny
+            Action:
               - dynamodb:BatchWriteItem
+              - dynamodb:PartiQLDelete
+              - dynamodb:PartiQLInsert
+              - dynamodb:PartiQLUpdate
             Resource:
               - !Ref AnchorTableArn
               - !Ref IntentTableArn
