@@ -578,6 +578,22 @@ def test_broker_policy_grants_only_required_transaction_member_actions():
         assert by_sid[sid]["Effect"] == "Deny"
         assert by_sid[sid]["Resource"] == table_resources
 
+    # The adapter's actual TransactWriteItems payloads contain only Put and
+    # ConditionCheck members; fail if a future code change adds a new member
+    # without an explicit policy review.
+    import re
+
+    adapter_path = (
+        Path(__file__).parents[1]
+        / "stage2_sdk_ai"
+        / "publication_intent_transactions.py"
+    )
+    adapter_source = adapter_path.read_text(encoding="utf-8")
+    transaction_members = set(
+        re.findall(r'"(Put|ConditionCheck|Update|Delete)"\\s*:', adapter_source)
+    )
+    assert transaction_members == {"Put", "ConditionCheck"}
+
     # No unsupported or standalone transaction API action can enter an Allow.
     allowed_actions = {
         action for statement in allow_statements for action in statement["Action"]
