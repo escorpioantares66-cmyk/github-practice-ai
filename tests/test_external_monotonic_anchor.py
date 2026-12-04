@@ -242,16 +242,16 @@ def test_anchor_rejects_candidate_pin_older_than_floor_or_invalid_timestamp():
 
 
 def test_bootstrap_requires_complete_candidate_pin():
-    from stage2_sdk_ai.dynamodb_monotonic_anchor import DynamoDBAnchorStore
+    from stage2_sdk_ai.dynamodb_monotonic_anchor import DynamoDBAnchorBootstrapper
     from stage2_sdk_ai.external_monotonic_anchor import MonotonicAnchorUnavailable
 
     class Client:
         def put_item(self, **kwargs):
             pytest.fail("bootstrap must reject incomplete candidate pin before persistence")
 
-    store = DynamoDBAnchorStore(Client(), table_name="anchor")
+    bootstrapper = DynamoDBAnchorBootstrapper(Client(), table_name="anchor")
     with pytest.raises(MonotonicAnchorUnavailable):
-        store.bootstrap(
+        bootstrapper.bootstrap(
             {"authority": AUTH, "store_id": STORE, "sequence": 0, "head_hash": "0" * 64,
              "legacy_entries": 0, "created_at": 100.0, "checkpoint_id": "a" * 32},
             authority=AUTH, store_id=STORE, candidate_checkpoint=None,
