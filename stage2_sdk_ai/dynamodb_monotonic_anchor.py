@@ -27,6 +27,67 @@ BROKER_CLIENT_CERT_ENV = "AGENT_SANDBOX_AUDIT_PUBLICATION_BROKER_CLIENT_CERT_FIL
 BROKER_CLIENT_KEY_ENV = "AGENT_SANDBOX_AUDIT_PUBLICATION_BROKER_CLIENT_KEY_FILE"
 
 
+class DynamoDBAnchorBootstrapper:
+    """One-time genesis writer intended only for a separately authorized identity."""
+
+    def __init__(self, client: Any | None = None, *, table_name: str | None = None):
+        self.table_name = table_name or os.getenv(TABLE_ENV, "").strip()
+        if not self.table_name:
+            raise MonotonicAnchorUnavailable("independent anchor table is not configured")
+        if client is None:
+            try:
+                import boto3
+            except ImportError as exc:
+                raise MonotonicAnchorUnavailable(
+                    "DynamoDB anchor support requires boto3"
+                ) from exc
+            region = (
+                os.getenv(REGION_ENV)
+                or os.getenv("AWS_REGION")
+                or os.getenv("AWS_DEFAULT_REGION")
+            )
+            client = boto3.client("dynamodb", region_name=region)
+        self.client = client
+
+    @staticmethod
+    def _require_candidate_pin(floor: dict[str, Any]) -> None:
+        version = floor.get("candidate_version_id")
+        if not isinstance(version, str) or not version or version == "null":
+            raise MonotonicAnchorUnavailable(
+                "anchor publication requires an exact pinned candidate S3 VersionId"
+            )
+
+    def bootstrap(
+        self, floor: dict[str, Any], *, authority: str, store_id: str,
+        candidate_checkpoint: Any,
+    ) -> dict[str, Any]:
+        """Initialize an empty namespace using caller-supplied bootstrap credentials."""
+        self._require_candidate_pin(floor)
+        verify_candidate_bundle(
+            floor, candidate_checkpoint, authority=authority, store_id=store_id
+        )
+        anchor = build_anchor(
+            floor, authority=authority, store_id=store_id, generation=1
+        )
+        try:
+            self.client.put_item(
+                TableName=self.table_name,
+                Item={
+                    "store_id": {"S": store_id},
+                    "generation": {"N": "1"},
+                    "anchor_json": {
+                        "S": json.dumps(anchor, sort_keys=True, separators=(",", ":"))
+                    },
+                },
+                ConditionExpression="attribute_not_exists(store_id)",
+            )
+        except Exception as exc:
+            raise MonotonicAnchorUnavailable(
+                "anchor bootstrap failed or already initialized"
+            ) from exc
+        return anchor
+
+
 class DynamoDBAnchorStore:
     """Strongly-consistent reader and conditional-CAS publisher."""
 
@@ -84,41 +145,6 @@ class DynamoDBAnchorStore:
             raise MonotonicAnchorUnavailable(
                 "anchor publication requires an exact pinned candidate S3 VersionId"
             )
-
-    def bootstrap(
-        self, floor: dict[str, Any], *, authority: str, store_id: str,
-        candidate_checkpoint: Any,
-    ) -> dict[str, Any]:
-        """One-time initialization under the separate bootstrap principal only.
-
-        The ordinary publisher policy explicitly denies PutItem. Do not call
-        this method with publisher credentials or expose a bootstrap-capable
-        client to the publisher workload.
-        """
-        self._require_candidate_pin(floor)
-        verify_candidate_bundle(
-            floor, candidate_checkpoint, authority=authority, store_id=store_id
-        )
-        anchor = build_anchor(
-            floor, authority=authority, store_id=store_id, generation=1
-        )
-        try:
-            self.client.put_item(
-                TableName=self.table_name,
-                Item={
-                    "store_id": {"S": store_id},
-                    "generation": {"N": "1"},
-                    "anchor_json": {
-                        "S": json.dumps(anchor, sort_keys=True, separators=(",", ":"))
-                    },
-                },
-                ConditionExpression="attribute_not_exists(store_id)",
-            )
-        except Exception as exc:
-            raise MonotonicAnchorUnavailable(
-                "anchor bootstrap failed or already initialized"
-            ) from exc
-        return anchor
 
     def advance(
         self,
