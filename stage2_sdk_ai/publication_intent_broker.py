@@ -282,8 +282,16 @@ def create_broker_server(
         sys_version = ""
 
         def setup(self) -> None:
-            super().setup()
+            # TLS negotiation must run in this request's worker thread, not in
+            # the listening socket's accept loop. A peer that opens TCP and
+            # never sends a ClientHello must not block other lifecycle calls.
+            self.connection = self.server.ssl_context.wrap_socket(
+                self.request, server_side=True, do_handshake_on_connect=False
+            )
             self.connection.settimeout(_SOCKET_TIMEOUT_SECONDS)
+            self.connection.do_handshake()
+            self.rfile = self.connection.makefile("rb", self.rbufsize)
+            self.wfile = self.connection.makefile("wb", self.wbufsize)
 
         def log_message(self, fmt: str, *args: Any) -> None:
             # Never log request bodies, proofs, or certificate material.
@@ -346,9 +354,12 @@ def create_broker_server(
             self._respond(405, {"error": "method not allowed"})
 
     server = ThreadingHTTPServer((host, port), Handler)
-    server.socket = create_server_ssl_context(
+    # Keep the listening socket plain TCP. The accepted connection is wrapped
+    # and handshaken in Handler.setup(), after ThreadingHTTPServer has started
+    # its per-connection worker thread.
+    server.ssl_context = create_server_ssl_context(
         server_cert_file=server_cert_file,
         server_key_file=server_key_file,
         client_ca_file=client_ca_file,
-    ).wrap_socket(server.socket, server_side=True)
+    )
     return server
