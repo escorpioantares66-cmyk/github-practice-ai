@@ -102,7 +102,6 @@ def test_dynamodb_anchor_read_is_strong_and_validates_generation():
         "anchor_json": {"S": json.dumps(anchor)},
     }
     store = DynamoDBAnchorStore(client, table_name="external-anchor-table")
-    bootstrapper = DynamoDBAnchorBootstrapper(client, table_name="external-anchor-table")
     assert store.read(store_id=STORE) == anchor
     assert client.calls[0][1]["ConsistentRead"] is True
 
@@ -110,7 +109,6 @@ def test_dynamodb_anchor_read_is_strong_and_validates_generation():
 def test_bootstrap_is_once_only_and_does_not_overwrite(monkeypatch):
     mock_history(monkeypatch)
     client = FakeDynamo()
-    store = DynamoDBAnchorStore(client, table_name="external-anchor-table")
     bootstrapper = DynamoDBAnchorBootstrapper(client, table_name="external-anchor-table")
     initial_floor = make_floor()
     initial = bootstrapper.bootstrap(
@@ -226,7 +224,9 @@ def test_v2_anchor_is_preserved_while_v3_bootstraps_in_new_namespace(monkeypatch
 
     # The legacy namespace must not be overwritten by either bootstrap or advance.
     legacy_store = DynamoDBAnchorStore(legacy_client, table_name="legacy-v2-anchor-table")
-    legacy_bootstrapper = DynamoDBAnchorBootstrapper(legacy_client, table_name="legacy-v2-anchor-table")
+    legacy_bootstrapper = DynamoDBAnchorBootstrapper(
+        legacy_client, table_name="legacy-v2-anchor-table"
+    )
     floor = make_floor()
     with pytest.raises(MonotonicAnchorUnavailable):
         legacy_bootstrapper.bootstrap(
