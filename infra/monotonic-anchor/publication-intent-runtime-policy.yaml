@@ -45,9 +45,8 @@ Resources:
               - !Ref AnchorTableArn
               - !Ref IntentTableArn
             Condition:
-              ForAnyValue:StringEquals:
-                dynamodb:EnclosingOperation:
-                  - TransactWriteItems
+              StringEquals:
+                dynamodb:EnclosingOperation: TransactWriteItems
           - Sid: DenyNonTransactionalItemMutation
             Effect: Deny
             Action:
