@@ -1,10 +1,32 @@
 # P2 M1 — Live DynamoDB Concurrency Qualification Plan
 
-**Status:** Draft plan only — NOT AUTHORIZED TO EXECUTE  
+**Status:** Draft qualification sub-plan only — NOT AUTHORIZED TO EXECUTE
+**Governing readiness record:** `F03_N3_Live_Testing_Authorization_Readiness_Dossier.pdf`, dated 2026-12-04; verdict: **NOT READY FOR AUTHORIZATION OF ANY LIVE TESTING**  
 **Finding:** P2 M1, validator/transaction TOCTOU and service-side transaction semantics  
 **Related implementation:** PR #67, exact head `47ed122bd70976575306f937cd2aa07d91eba84a`  
 **Tracking:** Issue #63  
 **Separation rule:** This plan is independent of PR #67's completed code-only N1/M2 remediation. It does not change that PR, its branch, or its publication-intent transaction design.
+
+## Governing readiness assessment and reconciliation
+
+The **F-03 N3 Live-Testing Authorization Readiness Dossier dated 2026-12-04 is the governing readiness assessment** for this work. Its verdict is **NOT READY FOR AUTHORIZATION OF ANY LIVE TESTING**. This P2 M1 document is a subordinate technical qualification sub-plan; it does not supersede, amend, satisfy, or waive the dossier or the governing F-03 N3 Deployment Qualification Plan.
+
+The dossier's required pre-authorization sequence applies before this sub-plan may be authorized or executed:
+
+1. Explicitly disposition the remaining P1 and P2 findings, or document accepted residual risk with rationale and risk-owner sign-off. This plan does not itself disposition P1 M1/M2, P2 M1/M2, or N1.
+2. Obtain the genuinely independent second technical review required by the dossier for P1, P2, and the N1 remediation; record the distinct reviewer identity and verdict. The repository owner's sign-off remains owner approval and does not substitute for that independent review. Existing review records and this plan must not be represented as satisfying this requirement unless the dossier's criterion is demonstrably met.
+3. Confirm exact-head CI is green for the final implementation SHAs that will be qualified. The dossier's historical references to PR #67 at `a58cfa2…` predate the later P2 M2 commits. The current PR #67 head recorded when this reconciliation was prepared is `47ed122bd70976575306f937cd2aa07d91eba84a`; re-fetch and verify the actual head and its CI immediately before any future authorization.
+4. Link completed P1/P2 evidence packages (policy files, broker code, review records, CI runs, and finding dispositions) in Issue #63 and mark the dossier's prerequisite gates complete. Do not infer closure from implementation or CI alone.
+5. Prepare a separate live-test authorization instrument satisfying the governing plan and dossier: disposable account and Region, exact resource inventory, permitted operations, identities, limits, operator, cleanup authority, and confirmation that production identities, data, and keys are excluded.
+6. Only after the preceding conditions are satisfied may the owner consider authorizing live Q1 and subsequent qualification runs under the governing plan's evidence and fail/stop rules.
+
+### Relationship of this P2 M1 sub-plan to the governing gates
+
+- The nine M1 scenarios below are supplemental technical test cases for the DynamoDB concurrency/service-semantics question. They are not a substitute for P1/P2 completion, independent review, the broader Q1–Q4 readiness gates, or the separate live-test authorization instrument.
+- P2 M1 remains an open finding until its disposition is explicitly recorded in the governing Issue #63 review record. A successful live run, if later authorized, supplies evidence for that disposition; it does not automatically close the finding.
+- This sub-plan does not authorize starting M1 tests ahead of the dossier's prerequisite sequence. In particular, the existence of account/Region/resource details under §3 below is necessary but not sufficient.
+- P2 M2 bootstrap/principal separation, P1 effective-IAM behavior, trusted-broker boundary validation, bootstrap credential disposition, and Q3/Q4 controls remain separate qualification concerns under the governing plan. They must not be treated as covered by these DynamoDB M1 tests.
+- No live IAM simulation, effective-permission evaluation, bootstrap, policy attachment, deployment, or production-adjacent activity is authorized by this sub-plan.
 
 ## 1. Objective
 
@@ -26,7 +48,7 @@ This plan does **not** authorize or include:
 
 ## 3. Authorization required before execution
 
-Execution is prohibited until the owner provides explicit, written authorization for this specific plan and confirms all of the following:
+Execution is prohibited until **all governing dossier prerequisites above are evidenced as complete** and the owner then provides explicit, written authorization for this specific plan and confirms all of the following. The following environment-specific details do not waive or replace those upstream prerequisites:
 
 1. **AWS account:** account ID and confirmation that it is a dedicated non-production qualification account.
 2. **Region:** one explicitly named AWS region.
@@ -167,7 +189,7 @@ Any unexplained invariant violation is a stop condition and a failing result. Do
 
 ## 9. Current status
 
-- P2 M1 static code disposition: accepted; live DynamoDB concurrency qualification: **OPEN**.
+- P2 M1 finding disposition: **OPEN / not closed by this plan**; live DynamoDB concurrency qualification: **NOT AUTHORIZED**.
 - This document: preparation only; **execution not authorized**.
 - PR #67: independent code-only remediation; keep open, draft, and unmerged.
 - No AWS operation, provisioning, IAM change, credential change, live test, merge, or deployment is authorized by this plan.
