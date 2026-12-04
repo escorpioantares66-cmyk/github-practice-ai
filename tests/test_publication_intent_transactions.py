@@ -339,7 +339,10 @@ def test_proof_claim_scope_and_freshness_are_enforced():
 
 def test_anchor_store_advance_uses_reserved_token_and_atomic_transaction(monkeypatch):
     from stage2_sdk_ai import audit_checkpoint_integrity as integrity
-    from stage2_sdk_ai.dynamodb_monotonic_anchor import DynamoDBAnchorStore
+    from stage2_sdk_ai.dynamodb_monotonic_anchor import (
+        DynamoDBAnchorBootstrapper,
+        DynamoDBAnchorStore,
+    )
 
     monkeypatch.setattr(integrity, "verify_checkpoint", lambda *args, **kwargs: {"valid": True})
     floor0 = {
@@ -385,11 +388,6 @@ def test_anchor_store_advance_uses_reserved_token_and_atomic_transaction(monkeyp
 
         def commit_intent(self, **kwargs):
             return adapter.commit_intent(**kwargs)
-
-    from stage2_sdk_ai.dynamodb_monotonic_anchor import (
-        DynamoDBAnchorBootstrapper,
-        DynamoDBAnchorStore,
-    )
 
     bootstrapper = DynamoDBAnchorBootstrapper(client, table_name="anchor")
     store = DynamoDBAnchorStore(
