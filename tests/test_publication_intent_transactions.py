@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from stage2_sdk_ai.publication_intent_broker import dispatch_broker_request
 from stage2_sdk_ai.publication_intent_transactions import (
     IntentConflict,
     IntentTransactionAdapter,
@@ -339,7 +340,9 @@ def test_proof_claim_scope_and_freshness_are_enforced():
 
 def test_anchor_store_advance_uses_reserved_token_and_atomic_transaction(monkeypatch):
     from stage2_sdk_ai import audit_checkpoint_integrity as integrity
-    from stage2_sdk_ai.dynamodb_monotonic_anchor import DynamoDBAnchorStore
+    from stage2_sdk_ai.dynamodb_monotonic_anchor import (
+        DynamoDBAnchorBootstrapper, DynamoDBAnchorStore,
+    )
 
     monkeypatch.setattr(integrity, "verify_checkpoint", lambda *args, **kwargs: {"valid": True})
     floor0 = {
@@ -390,7 +393,7 @@ def test_anchor_store_advance_uses_reserved_token_and_atomic_transaction(monkeyp
         client, table_name="anchor", intent_table_name="intents",
         publication_broker=TestBroker(),
     )
-    current = store.bootstrap(
+    current = DynamoDBAnchorBootstrapper(client, table_name="anchor").bootstrap(
         floor0, authority="sandbox", store_id="s1", candidate_checkpoint=envelope(floor0)
     )
     def issue(reservation):
@@ -412,6 +415,39 @@ def test_anchor_store_advance_uses_reserved_token_and_atomic_transaction(monkeyp
     assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == {"N": "2"}
     assert client.items[("intents", (("intent_id", "intent-1"), ("store_id", "s1")))]["status"] == {"S": "COMMITTED"}  # noqa: E501
     assert len(client.transactions) == 2
+
+
+
+
+def test_broker_validation_to_reservation_anchor_race_fails_closed():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    expected_json = '{"generation":4}'
+    payload = {
+        "store_id": "s1", "intent_id": "race-intent",
+        "expected_generation": 4, "expected_anchor_json": expected_json,
+        "proposed_anchor": {"generation": 5}, "authority": "sandbox",
+        "candidate_checkpoint": {"sequence": 5},
+    }
+
+    def validate_then_race(request):
+        # Model successful broker validation followed by an out-of-band
+        # replacement before the atomic reservation transaction is submitted.
+        assert request["expected_anchor_json"] == expected_json
+        live = client.items[("anchor", (("store_id", "s1"),))]
+        assert live["generation"]["N"] == "4"
+        live["anchor_json"] = {"S": '{"generation":4,"changed":true}'}
+        return True
+
+    with pytest.raises(IntentConflict):
+        dispatch_broker_request(
+            adapter, "/v1/intents/open", payload,
+            open_intent_validator=validate_then_race,
+        )
+
+    assert ("intents", (("intent_id", "race-intent"), ("store_id", "s1"))) not in client.items
+    assert ("intents", (("intent_id", "CURRENT"), ("store_id", "s1"))) not in client.items
+    assert client.items[("anchor", (("store_id", "s1"),))]["generation"]["N"] == "4"
 
 
 
@@ -546,8 +582,8 @@ def test_broker_policy_grants_only_required_transaction_member_actions():
     assert "Condition" not in by_sid["BrokerConditionCheckTransactionMember"]
     # PutItem is constrained to TransactWriteItems and denied otherwise.
     assert by_sid["BrokerTransactionalPutMember"]["Condition"] == {
-        "ForAnyValue:StringEquals": {
-            "dynamodb:EnclosingOperation": ["TransactWriteItems"]
+        "StringEquals": {
+            "dynamodb:EnclosingOperation": "TransactWriteItems"
         }
     }
     assert by_sid["DenyNonTransactionalItemMutation"]["Action"] == [
