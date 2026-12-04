@@ -590,7 +590,7 @@ def test_broker_policy_grants_only_required_transaction_member_actions():
     )
     adapter_source = adapter_path.read_text(encoding="utf-8")
     transaction_members = set(
-        re.findall(r'"(Put|ConditionCheck|Update|Delete)"\\s*:', adapter_source)
+        re.findall(r'"(Put|ConditionCheck|Update|Delete)"\s*:', adapter_source)
     )
     assert transaction_members == {"Put", "ConditionCheck"}
 
