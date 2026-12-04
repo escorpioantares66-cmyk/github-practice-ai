@@ -498,30 +498,96 @@ def test_proof_rejects_fencing_token_and_transition_version_mismatch(claim, valu
         adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof)
 
 
-def test_broker_policy_uses_transaction_member_permissions_and_no_api_action():
+def test_broker_policy_grants_only_required_transaction_member_actions():
+    import yaml
+
+    class CloudFormationLoader(yaml.SafeLoader):
+        pass
+
+    CloudFormationLoader.add_multi_constructor(
+        "!", lambda loader, tag_suffix, node: loader.construct_scalar(node)
+    )
     policy_path = (
         Path(__file__).parents[1]
         / "infra"
         / "monotonic-anchor"
         / "publication-intent-runtime-policy.yaml"
     )
-    policy = policy_path.read_text(encoding="utf-8")
-    assert "dynamodb:GetItem" in policy
-    assert "dynamodb:ConditionCheckItem" in policy
-    assert "dynamodb:PutItem" in policy
-    assert "dynamodb:EnclosingOperation" in policy
-    assert "TransactWriteItems" in policy
-    assert "dynamodb:TransactWriteItems" not in policy
-    deny_block = policy.split("Sid: DenyNonTransactionalItemMutation", 1)[1]
-    assert "dynamodb:PutItem" in deny_block
-    assert "AnchorTableArn" in deny_block
-    assert "IntentTableArn" in deny_block
-    unsupported_block = policy.split("Sid: DenyUnsupportedItemMutationActions", 1)[1]
-    assert "dynamodb:UpdateItem" in unsupported_block
-    assert "dynamodb:DeleteItem" in unsupported_block
-    for action in ("dynamodb:BatchWriteItem", "dynamodb:PartiQLDelete",
-                   "dynamodb:PartiQLInsert", "dynamodb:PartiQLUpdate"):
-        assert action in policy
+    template = yaml.load(
+        policy_path.read_text(encoding="utf-8"), Loader=CloudFormationLoader
+    )
+    statements = template["Resources"]["PublicationIntentRuntimePolicy"]["Properties"][
+        "PolicyDocument"
+    ]["Statement"]
+    by_sid = {statement["Sid"]: statement for statement in statements}
+    table_resources = ["AnchorTableArn", "IntentTableArn"]
+
+    # These are the complete Allow grants: read plus the two member actions
+    # the adapter actually emits inside TransactWriteItems.
+    allow_statements = [s for s in statements if s["Effect"] == "Allow"]
+    assert {s["Sid"] for s in allow_statements} == {
+        "BrokerConsistentReads",
+        "BrokerConditionCheckTransactionMember",
+        "BrokerTransactionalPutMember",
+    }
+    assert by_sid["BrokerConsistentReads"]["Action"] == ["dynamodb:GetItem"]
+    assert by_sid["BrokerConditionCheckTransactionMember"]["Action"] == [
+        "dynamodb:ConditionCheckItem"
+    ]
+    assert by_sid["BrokerTransactionalPutMember"]["Action"] == ["dynamodb:PutItem"]
+
+    for sid in (
+        "BrokerConsistentReads",
+        "BrokerConditionCheckTransactionMember",
+        "BrokerTransactionalPutMember",
+    ):
+        assert by_sid[sid]["Resource"] == table_resources
+
+    # ConditionCheckItem is not assigned the undocumented condition key.
+    assert "Condition" not in by_sid["BrokerConditionCheckTransactionMember"]
+    # PutItem is constrained to TransactWriteItems and denied otherwise.
+    assert by_sid["BrokerTransactionalPutMember"]["Condition"] == {
+        "ForAnyValue:StringEquals": {
+            "dynamodb:EnclosingOperation": ["TransactWriteItems"]
+        }
+    }
+    assert by_sid["DenyNonTransactionalItemMutation"]["Action"] == [
+        "dynamodb:PutItem"
+    ]
+    assert by_sid["DenyNonTransactionalItemMutation"]["Condition"] == {
+        "StringNotEquals": {
+            "dynamodb:EnclosingOperation": "TransactWriteItems"
+        }
+    }
+
+    assert by_sid["DenyUnsupportedItemMutationActions"]["Action"] == [
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+    ]
+    assert by_sid["DenyBatchAndPartiQLMutation"]["Action"] == [
+        "dynamodb:BatchWriteItem",
+        "dynamodb:PartiQLDelete",
+        "dynamodb:PartiQLInsert",
+        "dynamodb:PartiQLUpdate",
+    ]
+    for sid in (
+        "DenyNonTransactionalItemMutation",
+        "DenyUnsupportedItemMutationActions",
+        "DenyBatchAndPartiQLMutation",
+    ):
+        assert by_sid[sid]["Effect"] == "Deny"
+        assert by_sid[sid]["Resource"] == table_resources
+
+    # No unsupported or standalone transaction API action can enter an Allow.
+    allowed_actions = {
+        action for statement in allow_statements for action in statement["Action"]
+    }
+    assert allowed_actions == {
+        "dynamodb:GetItem",
+        "dynamodb:ConditionCheckItem",
+        "dynamodb:PutItem",
+    }
+    assert "dynamodb:TransactWriteItems" not in allowed_actions
 
 
 def test_publisher_policy_is_read_only_and_denies_transaction_members():
