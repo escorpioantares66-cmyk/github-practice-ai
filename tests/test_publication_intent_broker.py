@@ -1,0 +1,362 @@
+"""Adversarial tests for the publication-intent broker boundary."""
+from __future__ import annotations
+
+import hashlib
+import ssl
+import threading
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
+
+from stage2_sdk_ai.publication_intent_broker import (
+    BrokerRequestError,
+    PublicationIntentBrokerClient,
+    create_broker_server,
+    dispatch_broker_request,
+    make_anchor_advancement_validator,
+)
+from stage2_sdk_ai.publication_intent_transactions import IntentConflict, IntentUnavailable
+
+
+class FakeAdapter:
+    def __init__(self):
+        self.calls = []
+
+    def open_intent(self, **kwargs):
+        self.calls.append(("open_intent", kwargs))
+        return {"status": "OPEN", "intent_id": kwargs["intent_id"]}
+
+    def commit_intent(self, **kwargs):
+        self.calls.append(("commit_intent", kwargs))
+        return {"status": "COMMITTED", "intent_id": kwargs["intent_id"]}
+
+    def fence_intent(self, **kwargs):
+        self.calls.append(("fence_intent", kwargs))
+        return {"status": "FENCED", "intent_id": kwargs["intent_id"]}
+
+    def abandon_intent(self, **kwargs):
+        self.calls.append(("abandon_intent", kwargs))
+        return {"status": "ABANDONED", "intent_id": kwargs["intent_id"]}
+
+
+def _issue_certificate(common_name, issuer, issuer_key, *, is_ca=False, san=None):
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer.subject if issuer else subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(days=2))
+        .add_extension(
+            x509.BasicConstraints(ca=is_ca, path_length=1 if is_ca else None),
+            critical=True,
+        )
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True, content_commitment=False, key_encipherment=True,
+                data_encipherment=False, key_agreement=False, key_cert_sign=is_ca,
+                crl_sign=is_ca, encipher_only=None, decipher_only=None,
+            ),
+            critical=True,
+        )
+    )
+    if san:
+        builder = builder.add_extension(
+            x509.SubjectAlternativeName([x509.DNSName(san)]), critical=False
+        )
+    # Include the standard key identifiers required by modern OpenSSL
+    # verification (notably Python 3.13's stricter TLS certificate checks).
+    # The CA is self-issued; leaf certificates identify their issuing CA.
+    signing_key = issuer_key if issuer_key else key
+    builder = builder.add_extension(
+        x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
+        critical=False,
+    ).add_extension(
+        x509.AuthorityKeyIdentifier.from_issuer_public_key(signing_key.public_key()),
+        critical=False,
+    )
+    cert = builder.sign(signing_key, hashes.SHA256())
+    return cert, key
+
+
+def _write_identity(tmp_path, stem, cert, key):
+    cert_path = tmp_path / f"{stem}.pem"
+    key_path = tmp_path / f"{stem}.key"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.TraditionalOpenSSL,
+            serialization.NoEncryption(),
+        )
+    )
+    return cert_path, key_path
+
+
+def _pki(tmp_path):
+    ca, ca_key = _issue_certificate("test-ca", None, None, is_ca=True)
+    server, server_key = _issue_certificate(
+        "localhost", ca, ca_key, san="localhost"
+    )
+    client, client_key = _issue_certificate("publisher-client", ca, ca_key)
+    other, other_key = _issue_certificate("other-client", ca, ca_key)
+    ca_path = tmp_path / "ca.pem"
+    ca_path.write_bytes(ca.public_bytes(serialization.Encoding.PEM))
+    server_cert, server_key_path = _write_identity(tmp_path, "server", server, server_key)
+    client_cert, client_key_path = _write_identity(tmp_path, "client", client, client_key)
+    other_cert, other_key_path = _write_identity(tmp_path, "other", other, other_key)
+    return {
+        "ca": ca_path,
+        "server_cert": server_cert,
+        "server_key": server_key_path,
+        "client_cert": client_cert,
+        "client_key": client_key_path,
+        "other_cert": other_cert,
+        "other_key": other_key_path,
+        "client_pin": hashlib.sha256(client.public_bytes(serialization.Encoding.DER)).hexdigest(),
+    }
+
+
+def test_broker_dispatch_exposes_only_fixed_lifecycle_operations():
+    adapter = FakeAdapter()
+    payload = {
+        "store_id": "store-1",
+        "intent_id": "intent-1",
+        "expected_generation": 4,
+        "expected_anchor_json": '{"generation":4}',
+        "proposed_anchor": {"generation": 5},
+        "authority": "sandbox",
+        "candidate_checkpoint": {"sequence": 5},
+    }
+    result = dispatch_broker_request(
+        adapter, "/v1/intents/open", payload, open_intent_validator=lambda _: True
+    )
+    assert result == {"status": "OPEN", "intent_id": "intent-1"}
+    assert adapter.calls == [(
+        "open_intent",
+        {
+            "store_id": "store-1",
+            "intent_id": "intent-1",
+            "expected_generation": 4,
+            "expected_anchor_json": '{"generation":4}',
+            "proposed_anchor": {"generation": 5},
+        },
+    )]
+
+    with pytest.raises(BrokerRequestError):
+        dispatch_broker_request(
+            adapter, "/v1/transact",
+            {"TransactItems": [{"Put": {"TableName": "attacker-table"}}]},
+        )
+
+
+def test_broker_open_validation_uses_live_anchor_before_reservation():
+    class StaleAnchorAdapter(FakeAdapter):
+        anchor_table = "anchor"
+
+        @staticmethod
+        def _anchor_key(store_id):
+            return {"store_id": {"S": store_id}}
+
+        def _read(self, table, key):
+            assert table == "anchor"
+            return {
+                "generation": {"N": "3"},
+                "anchor_json": {"S": '{"generation":3}'},
+            }
+
+    adapter = StaleAnchorAdapter()
+    payload = {
+        "store_id": "store-1",
+        "intent_id": "intent-1",
+        "expected_generation": 4,
+        "expected_anchor_json": '{"generation":4}',
+        "proposed_anchor": {"generation": 5},
+        "authority": "sandbox",
+        "candidate_checkpoint": {"sequence": 5},
+    }
+    validator = make_anchor_advancement_validator(adapter)
+    with pytest.raises(BrokerRequestError):
+        dispatch_broker_request(
+            adapter, "/v1/intents/open", payload, open_intent_validator=validator
+        )
+    assert adapter.calls == []
+
+
+def test_broker_dispatches_only_the_three_proof_gated_transitions():
+    adapter = FakeAdapter()
+    proof = {"claims": {"action": "commit"}}
+    cases = [
+        (
+            "/v1/intents/commit",
+            {"store_id": "store-1", "intent_id": "intent-1",
+             "expected_generation": 4, "proof": proof},
+            "COMMITTED",
+        ),
+        (
+            "/v1/intents/fence",
+            {"store_id": "store-1", "intent_id": "intent-1", "proof": proof},
+            "FENCED",
+        ),
+        (
+            "/v1/intents/abandon",
+            {"store_id": "store-1", "intent_id": "intent-1", "proof": proof},
+            "ABANDONED",
+        ),
+    ]
+    for path, payload, status in cases:
+        assert dispatch_broker_request(adapter, path, payload)["status"] == status
+    assert [call[0] for call in adapter.calls] == [
+        "commit_intent", "fence_intent", "abandon_intent"
+    ]
+
+
+def test_publisher_store_has_no_local_transaction_adapter_fallback():
+    from pathlib import Path
+
+    source = (
+        Path(__file__).parents[1] / "stage2_sdk_ai" / "dynamodb_monotonic_anchor.py"
+    ).read_text(encoding="utf-8")
+    assert "IntentTransactionAdapter" not in source
+    assert "separately authenticated publication-intent broker is required" in source
+
+
+def test_broker_rejects_extra_fields_and_invalid_generation():
+    adapter = FakeAdapter()
+    payload = {
+        "store_id": "store-1",
+        "intent_id": "intent-1",
+        "expected_generation": 4,
+        "expected_anchor_json": '{"generation":4}',
+        "proposed_anchor": {"generation": 5},
+        "authority": "sandbox",
+        "candidate_checkpoint": {"sequence": 5},
+        "table_name": "attacker-controlled",
+    }
+    with pytest.raises(BrokerRequestError):
+        dispatch_broker_request(adapter, "/v1/intents/open", payload)
+    payload.pop("table_name")
+    payload["expected_generation"] = True
+    with pytest.raises(BrokerRequestError):
+        dispatch_broker_request(
+            adapter, "/v1/intents/open", payload, open_intent_validator=lambda _: True
+        )
+    assert adapter.calls == []
+
+
+def test_broker_client_requires_https_origin(tmp_path):
+    pki = _pki(tmp_path)
+    with pytest.raises(BrokerRequestError):
+        PublicationIntentBrokerClient(
+            "http://localhost:9443",
+            ca_file=str(pki["ca"]),
+            client_cert_file=str(pki["client_cert"]),
+            client_key_file=str(pki["client_key"]),
+        )
+
+
+def test_mtls_broker_accepts_pinned_client_and_rejects_other_valid_client(tmp_path):
+    pki = _pki(tmp_path)
+    adapter = FakeAdapter()
+    server = create_broker_server(
+        adapter,
+        host="127.0.0.1",
+        port=0,
+        server_cert_file=str(pki["server_cert"]),
+        server_key_file=str(pki["server_key"]),
+        client_ca_file=str(pki["ca"]),
+        allowed_client_cert_sha256={pki["client_pin"]},
+        open_intent_validator=lambda _: True,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    _, port = server.server_address
+    try:
+        client = PublicationIntentBrokerClient(
+            f"https://localhost:{port}",
+            ca_file=str(pki["ca"]),
+            client_cert_file=str(pki["client_cert"]),
+            client_key_file=str(pki["client_key"]),
+        )
+        result = client.open_intent(
+            store_id="store-1",
+            intent_id="intent-1",
+            expected_generation=4,
+            expected_anchor_json='{"generation":4}',
+            proposed_anchor={"generation": 5},
+            authority="sandbox",
+            candidate_checkpoint={"sequence": 5},
+        )
+        assert result["status"] == "OPEN"
+
+        other = PublicationIntentBrokerClient(
+            f"https://localhost:{port}",
+            ca_file=str(pki["ca"]),
+            client_cert_file=str(pki["other_cert"]),
+            client_key_file=str(pki["other_key"]),
+        )
+        with pytest.raises(IntentUnavailable):
+            other.open_intent(
+                store_id="store-1",
+                intent_id="intent-2",
+                expected_generation=4,
+                expected_anchor_json='{"generation":4}',
+                proposed_anchor={"generation": 5},
+                authority="sandbox",
+                candidate_checkpoint={"sequence": 5},
+            )
+        assert len(adapter.calls) == 1
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_broker_server_requires_client_cert_and_tls_12(tmp_path):
+    pki = _pki(tmp_path)
+    server = create_broker_server(
+        FakeAdapter(),
+        host="127.0.0.1",
+        port=0,
+        server_cert_file=str(pki["server_cert"]),
+        server_key_file=str(pki["server_key"]),
+        client_ca_file=str(pki["ca"]),
+        allowed_client_cert_sha256={pki["client_pin"]},
+        open_intent_validator=lambda _: True,
+    )
+    try:
+        assert isinstance(server.socket, ssl.SSLSocket)
+        assert server.socket.context.verify_mode == ssl.CERT_REQUIRED
+        assert server.socket.context.minimum_version == ssl.TLSVersion.TLSv1_2
+    finally:
+        server.server_close()
+
+
+def test_broker_conflict_is_not_translated_to_success():
+    class ConflictAdapter(FakeAdapter):
+        def open_intent(self, **kwargs):
+            raise IntentConflict("conditional race")
+
+    with pytest.raises(IntentConflict):
+        dispatch_broker_request(
+            ConflictAdapter(),
+            "/v1/intents/open",
+            {
+                "store_id": "store-1",
+                "intent_id": "intent-1",
+                "expected_generation": 4,
+                "expected_anchor_json": '{"generation":4}',
+                "proposed_anchor": {"generation": 5},
+                "authority": "sandbox",
+                "candidate_checkpoint": {"sequence": 5},
+            },
+            open_intent_validator=lambda _: True,
+        )
