@@ -26,7 +26,6 @@ Resources:
               - dynamodb:GetItem
             Resource:
               - !Ref AnchorTableArn
-              - !Ref IntentTableArn
           - Sid: DenyPublisherProtectedTableWrites
             Effect: Deny
             Action:

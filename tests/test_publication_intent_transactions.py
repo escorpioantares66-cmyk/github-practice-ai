@@ -536,12 +536,11 @@ def test_broker_policy_grants_only_required_transaction_member_actions():
     ]
     assert by_sid["BrokerTransactionalPutMember"]["Action"] == ["dynamodb:PutItem"]
 
-    for sid in (
-        "BrokerConsistentReads",
-        "BrokerConditionCheckTransactionMember",
-        "BrokerTransactionalPutMember",
-    ):
-        assert by_sid[sid]["Resource"] == table_resources
+    assert by_sid["BrokerConsistentReads"]["Resource"] == table_resources
+    assert by_sid["BrokerConditionCheckTransactionMember"]["Resource"] == [
+        "AnchorTableArn"
+    ]
+    assert by_sid["BrokerTransactionalPutMember"]["Resource"] == table_resources
 
     # ConditionCheckItem is not assigned the undocumented condition key.
     assert "Condition" not in by_sid["BrokerConditionCheckTransactionMember"]
@@ -594,37 +593,66 @@ def test_broker_policy_grants_only_required_transaction_member_actions():
     )
     assert transaction_members == {"Put", "ConditionCheck"}
 
-    # No unsupported or standalone transaction API action can enter an Allow.
-    allowed_actions = {
-        action for statement in allow_statements for action in statement["Action"]
-    }
-    assert allowed_actions == {
-        "dynamodb:GetItem",
-        "dynamodb:ConditionCheckItem",
-        "dynamodb:PutItem",
-    }
-    assert "dynamodb:TransactWriteItems" not in allowed_actions
+    # The only ConditionCheck emitted by the adapter targets the anchor table.
+    condition_check_tables = re.findall(
+        r'"ConditionCheck"\s*:\s*\{\s*"TableName"\s*:\s*self\.(\w+)',
+        adapter_source,
+    )
+    assert condition_check_tables == ["anchor_table"]
 
 
 def test_publisher_policy_is_read_only_and_denies_transaction_members():
+    import yaml
+
+    class CloudFormationLoader(yaml.SafeLoader):
+        pass
+
+    CloudFormationLoader.add_multi_constructor(
+        "!", lambda loader, tag_suffix, node: loader.construct_scalar(node)
+    )
     policy_path = (
         Path(__file__).parents[1]
         / "infra"
         / "monotonic-anchor"
         / "publication-intent-publisher-read-policy.yaml"
     )
-    policy = policy_path.read_text(encoding="utf-8")
-    assert "dynamodb:GetItem" in policy
-    assert "Effect: Deny" in policy
-    for action in (
-        "dynamodb:ConditionCheckItem", "dynamodb:PutItem", "dynamodb:UpdateItem",
-        "dynamodb:DeleteItem", "dynamodb:BatchWriteItem", "dynamodb:PartiQLDelete",
-        "dynamodb:PartiQLInsert", "dynamodb:PartiQLUpdate",
+    template = yaml.load(
+        policy_path.read_text(encoding="utf-8"), Loader=CloudFormationLoader
+    )
+    statements = template["Resources"]["PublicationIntentPublisherReadPolicy"][
+        "Properties"
+    ]["PolicyDocument"]["Statement"]
+    by_sid = {statement["Sid"]: statement for statement in statements}
+
+    # Publisher code reads the anchor directly; it must not receive intent-table
+    # read access. Every protected table remains explicitly write-denied.
+    allow_statements = [s for s in statements if s["Effect"] == "Allow"]
+    assert {s["Sid"] for s in allow_statements} == {"PublisherConsistentReads"}
+    assert by_sid["PublisherConsistentReads"]["Action"] == ["dynamodb:GetItem"]
+    assert by_sid["PublisherConsistentReads"]["Resource"] == ["AnchorTableArn"]
+
+    assert by_sid["DenyPublisherProtectedTableWrites"]["Effect"] == "Deny"
+    assert by_sid["DenyPublisherProtectedTableWrites"]["Resource"] == [
+        "AnchorTableArn", "IntentTableArn"
+    ]
+    assert by_sid["DenyPublisherProtectedTableWrites"]["Action"] == [
+        "dynamodb:ConditionCheckItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:BatchWriteItem",
+        "dynamodb:PartiQLDelete",
+        "dynamodb:PartiQLInsert",
+        "dynamodb:PartiQLUpdate",
+    ]
+    for sid, action in (
+        ("DenyPublisherBrokerRoleAssumption", "sts:AssumeRole"),
+        ("DenyPublisherBrokerRolePass", "iam:PassRole"),
     ):
-        assert action in policy
-    assert "BrokerRoleArn" in policy
-    assert "sts:AssumeRole" in policy
-    assert "iam:PassRole" in policy
+        assert by_sid[sid]["Effect"] == "Deny"
+        assert by_sid[sid]["Action"] == [action]
+        assert by_sid[sid]["Resource"] == ["BrokerRoleArn"]
+
     role_path = (
         Path(__file__).parents[1]
         / "infra"

@@ -35,7 +35,6 @@ Resources:
               - dynamodb:ConditionCheckItem
             Resource:
               - !Ref AnchorTableArn
-              - !Ref IntentTableArn
           # PutItem supports EnclosingOperation; permit it only when invoked
           # as a TransactWriteItems member.
           - Sid: BrokerTransactionalPutMember
