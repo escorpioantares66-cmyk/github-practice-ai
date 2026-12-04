@@ -111,6 +111,7 @@ def test_bootstrap_is_once_only_and_does_not_overwrite(monkeypatch):
     mock_history(monkeypatch)
     client = FakeDynamo()
     store = DynamoDBAnchorStore(client, table_name="external-anchor-table")
+    bootstrapper = DynamoDBAnchorBootstrapper(client, table_name="external-anchor-table")
     initial_floor = make_floor()
     initial = bootstrapper.bootstrap(
         initial_floor, authority=AUTH, store_id=STORE,
@@ -130,6 +131,7 @@ def test_advance_requires_configured_atomic_intent_and_proof_authorities(monkeyp
     mock_history(monkeypatch)
     client = FakeDynamo()
     store = DynamoDBAnchorStore(client, table_name="external-anchor-table")
+    bootstrapper = DynamoDBAnchorBootstrapper(client, table_name="external-anchor-table")
     floor = make_floor()
     current = bootstrapper.bootstrap(
         floor, authority=AUTH, store_id=STORE,
@@ -151,6 +153,7 @@ def test_advance_rejects_same_generation_but_tampered_anchor_payload(monkeypatch
     mock_history(monkeypatch)
     client = FakeDynamo()
     store = DynamoDBAnchorStore(client, table_name="external-anchor-table")
+    bootstrapper = DynamoDBAnchorBootstrapper(client, table_name="external-anchor-table")
     initial_floor = make_floor()
     current = bootstrapper.bootstrap(
         initial_floor, authority=AUTH, store_id=STORE,
@@ -188,7 +191,7 @@ def test_bootstrap_rejects_candidate_envelope_mismatch_before_write(monkeypatch)
         def put_item(self, **kwargs):
             pytest.fail("mismatched candidate must not be persisted")
 
-    store = DynamoDBAnchorStore(Client(), table_name="anchor")
+    bootstrapper = DynamoDBAnchorBootstrapper(Client(), table_name="anchor")
     f = make_floor()
     mismatched = dict(candidate_envelope(f), head_hash="f" * 64)
     with pytest.raises(checkpoint.AuditCheckpointIntegrityError):
@@ -304,7 +307,7 @@ def test_two_concurrent_bootstraps_only_one_wins_atomically(monkeypatch):
     mock_history(monkeypatch)
     client = AtomicRaceDynamo()
     client.read_barrier = threading.Barrier(2)
-    store = DynamoDBAnchorStore(client, table_name="external-anchor-table")
+    bootstrapper = DynamoDBAnchorBootstrapper(client, table_name="external-anchor-table")
     floor = make_floor()
 
     def publish():
@@ -327,6 +330,7 @@ def test_direct_advancement_is_disabled_without_atomic_intent_adapter(monkeypatc
     mock_history(monkeypatch)
     client = AtomicRaceDynamo()
     store = DynamoDBAnchorStore(client, table_name="external-anchor-table")
+    bootstrapper = DynamoDBAnchorBootstrapper(client, table_name="external-anchor-table")
     floor = make_floor()
     current = bootstrapper.bootstrap(
         floor, authority=AUTH, store_id=STORE,
