@@ -27,6 +27,63 @@ BROKER_CLIENT_CERT_ENV = "AGENT_SANDBOX_AUDIT_PUBLICATION_BROKER_CLIENT_CERT_FIL
 BROKER_CLIENT_KEY_ENV = "AGENT_SANDBOX_AUDIT_PUBLICATION_BROKER_CLIENT_KEY_FILE"
 
 
+def _require_candidate_pin(floor: dict[str, Any]) -> None:
+    version = floor.get("candidate_version_id")
+    if not isinstance(version, str) or not version or version == "null":
+        raise MonotonicAnchorUnavailable(
+            "anchor publication requires an exact pinned candidate S3 VersionId"
+        )
+
+
+class DynamoDBAnchorBootstrapper:
+    """Bootstrap-only capability requiring an explicitly injected bootstrap client.
+
+    Construct the client with the separately authorized bootstrap principal.
+    Never share it with the publisher or broker runtime. No default boto3
+    credential chain is used by this type.
+    """
+
+    def __init__(self, client: Any, *, table_name: str):
+        if client is None or not callable(getattr(client, "put_item", None)):
+            raise MonotonicAnchorUnavailable(
+                "an explicit bootstrap-authorized DynamoDB client is required"
+            )
+        if not isinstance(table_name, str) or not table_name.strip():
+            raise MonotonicAnchorUnavailable("bootstrap anchor table is not configured")
+        self.client = client
+        self.table_name = table_name.strip()
+
+    def bootstrap(
+        self, floor: dict[str, Any], *, authority: str, store_id: str,
+        candidate_checkpoint: Any,
+    ) -> dict[str, Any]:
+        """Create the genesis anchor once using the explicitly injected client."""
+        _require_candidate_pin(floor)
+        verify_candidate_bundle(
+            floor, candidate_checkpoint, authority=authority, store_id=store_id
+        )
+        anchor = build_anchor(
+            floor, authority=authority, store_id=store_id, generation=1
+        )
+        try:
+            self.client.put_item(
+                TableName=self.table_name,
+                Item={
+                    "store_id": {"S": store_id},
+                    "generation": {"N": "1"},
+                    "anchor_json": {
+                        "S": json.dumps(anchor, sort_keys=True, separators=(",", ":"))
+                    },
+                },
+                ConditionExpression="attribute_not_exists(store_id)",
+            )
+        except Exception as exc:
+            raise MonotonicAnchorUnavailable(
+                "anchor bootstrap failed or already initialized"
+            ) from exc
+        return anchor
+
+
 class DynamoDBAnchorStore:
     """Strongly-consistent reader and conditional-CAS publisher."""
 
@@ -77,49 +134,6 @@ class DynamoDBAnchorStore:
         except Exception as exc:
             raise MonotonicAnchorUnavailable("independent anchor read failed") from exc
 
-    @staticmethod
-    def _require_candidate_pin(floor: dict[str, Any]) -> None:
-        version = floor.get("candidate_version_id")
-        if not isinstance(version, str) or not version or version == "null":
-            raise MonotonicAnchorUnavailable(
-                "anchor publication requires an exact pinned candidate S3 VersionId"
-            )
-
-    def bootstrap(
-        self, floor: dict[str, Any], *, authority: str, store_id: str,
-        candidate_checkpoint: Any,
-    ) -> dict[str, Any]:
-        """One-time initialization under the separate bootstrap principal only.
-
-        The ordinary publisher policy explicitly denies PutItem. Do not call
-        this method with publisher credentials or expose a bootstrap-capable
-        client to the publisher workload.
-        """
-        self._require_candidate_pin(floor)
-        verify_candidate_bundle(
-            floor, candidate_checkpoint, authority=authority, store_id=store_id
-        )
-        anchor = build_anchor(
-            floor, authority=authority, store_id=store_id, generation=1
-        )
-        try:
-            self.client.put_item(
-                TableName=self.table_name,
-                Item={
-                    "store_id": {"S": store_id},
-                    "generation": {"N": "1"},
-                    "anchor_json": {
-                        "S": json.dumps(anchor, sort_keys=True, separators=(",", ":"))
-                    },
-                },
-                ConditionExpression="attribute_not_exists(store_id)",
-            )
-        except Exception as exc:
-            raise MonotonicAnchorUnavailable(
-                "anchor bootstrap failed or already initialized"
-            ) from exc
-        return anchor
-
     def advance(
         self,
         current: dict[str, Any],
@@ -132,7 +146,7 @@ class DynamoDBAnchorStore:
         transition_proof_factory: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Advance only through a signed publication intent transaction."""
-        self._require_candidate_pin(new_floor)
+        _require_candidate_pin(new_floor)
         live = self.read(store_id=store_id)
         if live != current:
             raise MonotonicAnchorUnavailable("publisher state is stale or mismatched")
