@@ -13,7 +13,7 @@ The previous runtime template mixed publisher and transaction-writer responsibil
 The implementation now separates identities:
 
 - `infra/monotonic-anchor/publication-intent-publisher-read-policy.yaml`: publisher `GetItem` only, with explicit Deny for `ConditionCheckItem`, item writes, batch writes, and PartiQL mutations on both protected tables. It also explicitly denies `sts:AssumeRole` and `iam:PassRole` for the broker role ARN.
-- `infra/monotonic-anchor/publication-intent-runtime-policy.yaml`: broker workload policy. It allows strongly consistent `GetItem` and allows only `ConditionCheckItem` and `PutItem` when `dynamodb:EnclosingOperation = TransactWriteItems`. It explicitly denies nontransactional item mutations and batch/PartiQL mutation paths.
+- `infra/monotonic-anchor/publication-intent-runtime-policy.yaml`: broker workload policy. It allows strongly consistent `GetItem`; grants `ConditionCheckItem` separately on the two protected table ARNs because AWS's Service Authorization Reference does not list `dynamodb:EnclosingOperation` for that action; and grants `PutItem` only when `dynamodb:EnclosingOperation = TransactWriteItems`. `ConditionCheckItem` is an underlying transaction-member IAM action, not a standalone DynamoDB API operation. It explicitly denies nontransactional `PutItem`, `UpdateItem`, `DeleteItem`, and batch/PartiQL mutation paths.
 
 The transaction adapter currently constructs only `Put` and `ConditionCheck` transaction members. It does not require `UpdateItem` or `DeleteItem`; those permissions are not granted. The adapter's transaction shape remains protected by P2, not by IAM conditions.
 
@@ -31,7 +31,7 @@ Independent reviewer must:
 1. Validate every action name against the current Service Authorization Reference.
 2. Validate the table ARN resource scope and `dynamodb:EnclosingOperation` condition semantics.
 3. Confirm publisher explicit Deny prevents all transaction member writes, even if another policy grants them.
-4. Confirm broker policy grants only `GetItem`, transaction-scoped `ConditionCheckItem` and transaction-scoped `PutItem`; no standalone `TransactWriteItems`, Update, Delete, BatchWrite, PartiQL writes, table administration, or bootstrap action.
+4. Confirm broker policy grants only `GetItem`, resource-scoped `ConditionCheckItem` (an underlying TransactWriteItems member action), and `PutItem` conditioned on `dynamodb:EnclosingOperation = TransactWriteItems`; no standalone `TransactWriteItems`, Update, Delete, BatchWrite, PartiQL writes, table administration, or bootstrap action.
 5. Review explicit Deny condition behavior when `dynamodb:EnclosingOperation` is absent.
 6. Require policy lint/CloudFormation validation and a statement-by-statement review before live use.
 
