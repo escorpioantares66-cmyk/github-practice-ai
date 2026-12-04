@@ -600,6 +600,18 @@ def test_broker_policy_grants_only_required_transaction_member_actions():
     )
     assert condition_check_tables == ["anchor_table"]
 
+    # No unsupported or standalone transaction API action can enter an Allow.
+    allowed_actions = {
+        action for statement in allow_statements for action in statement["Action"]
+    }
+    assert allowed_actions == {
+        "dynamodb:GetItem",
+        "dynamodb:ConditionCheckItem",
+        "dynamodb:PutItem",
+    }
+    assert "dynamodb:TransactWriteItems" not in allowed_actions
+
+
 
 def test_publisher_policy_is_read_only_and_denies_transaction_members():
     import yaml
