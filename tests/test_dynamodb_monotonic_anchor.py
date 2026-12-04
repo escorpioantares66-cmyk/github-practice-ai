@@ -5,7 +5,10 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from stage2_sdk_ai import audit_checkpoint_integrity as checkpoint
-from stage2_sdk_ai.dynamodb_monotonic_anchor import DynamoDBAnchorStore
+from stage2_sdk_ai.dynamodb_monotonic_anchor import (
+    DynamoDBAnchorBootstrapper,
+    DynamoDBAnchorStore,
+)
 from stage2_sdk_ai.external_monotonic_anchor import (
     MonotonicAnchorUnavailable,
     build_anchor,
@@ -97,15 +100,16 @@ def test_bootstrap_is_once_only_and_does_not_overwrite(monkeypatch):
     mock_history(monkeypatch)
     client = FakeDynamo()
     store = DynamoDBAnchorStore(client, table_name="external-anchor-table")
+    assert not hasattr(store, "bootstrap")
     initial_floor = make_floor()
-    initial = store.bootstrap(
+    initial = DynamoDBAnchorBootstrapper(client, table_name="external-anchor-table").bootstrap(
         initial_floor, authority=AUTH, store_id=STORE,
         candidate_checkpoint=candidate_envelope(initial_floor),
     )
     assert initial["generation"] == 1
     later_floor = make_floor(sequence=2, created=102.0, checkpoint_id="c" * 32)
     with pytest.raises(MonotonicAnchorUnavailable):
-        store.bootstrap(
+        DynamoDBAnchorBootstrapper(client, table_name="external-anchor-table").bootstrap(
             later_floor, authority=AUTH, store_id=STORE,
             candidate_checkpoint=candidate_envelope(later_floor),
         )
@@ -117,7 +121,7 @@ def test_advance_requires_configured_atomic_intent_and_proof_authorities(monkeyp
     client = FakeDynamo()
     store = DynamoDBAnchorStore(client, table_name="external-anchor-table")
     floor = make_floor()
-    current = store.bootstrap(
+    current = DynamoDBAnchorBootstrapper(client, table_name="external-anchor-table").bootstrap(
         floor, authority=AUTH, store_id=STORE,
         candidate_checkpoint=candidate_envelope(floor),
     )
@@ -138,7 +142,7 @@ def test_advance_rejects_same_generation_but_tampered_anchor_payload(monkeypatch
     client = FakeDynamo()
     store = DynamoDBAnchorStore(client, table_name="external-anchor-table")
     initial_floor = make_floor()
-    current = store.bootstrap(
+    current = DynamoDBAnchorBootstrapper(client, table_name="external-anchor-table").bootstrap(
         initial_floor, authority=AUTH, store_id=STORE,
         candidate_checkpoint=candidate_envelope(initial_floor),
     )
@@ -163,7 +167,7 @@ def test_bootstrap_rejects_incomplete_candidate_pin_before_write():
         "legacy_entries": 0, "created_at": 100.0, "checkpoint_id": "a" * 32,
     }
     with pytest.raises(MonotonicAnchorUnavailable):
-        store.bootstrap(
+        DynamoDBAnchorBootstrapper(client, table_name="external-anchor-table").bootstrap(
             floor_without_pin, authority=AUTH, store_id=STORE, candidate_checkpoint=None,
         )
 
@@ -178,7 +182,7 @@ def test_bootstrap_rejects_candidate_envelope_mismatch_before_write(monkeypatch)
     f = make_floor()
     mismatched = dict(candidate_envelope(f), head_hash="f" * 64)
     with pytest.raises(checkpoint.AuditCheckpointIntegrityError):
-        store.bootstrap(f, authority=AUTH, store_id=STORE, candidate_checkpoint=mismatched)
+        DynamoDBAnchorBootstrapper(client, table_name="external-anchor-table").bootstrap(f, authority=AUTH, store_id=STORE, candidate_checkpoint=mismatched)
 
 
 def test_anchor_read_fails_closed_when_item_missing():
@@ -211,7 +215,7 @@ def test_v2_anchor_is_preserved_while_v3_bootstraps_in_new_namespace(monkeypatch
     legacy_store = DynamoDBAnchorStore(legacy_client, table_name="legacy-v2-anchor-table")
     floor = make_floor()
     with pytest.raises(MonotonicAnchorUnavailable):
-        legacy_store.bootstrap(
+        DynamoDBAnchorBootstrapper(legacy_client, table_name="legacy-v2-anchor-table").bootstrap(
             floor, authority=AUTH, store_id=STORE,
             candidate_checkpoint=candidate_envelope(floor),
         )
@@ -226,7 +230,7 @@ def test_v2_anchor_is_preserved_while_v3_bootstraps_in_new_namespace(monkeypatch
     # A distinct namespace represents the operator-reviewed v3 cutover.
     v3_client = FakeDynamo()
     v3_store = DynamoDBAnchorStore(v3_client, table_name="new-v3-anchor-table")
-    migrated = v3_store.bootstrap(
+    migrated = DynamoDBAnchorBootstrapper(v3_client, table_name="new-v3-anchor-table").bootstrap(
         floor, authority=AUTH, store_id=STORE,
         candidate_checkpoint=candidate_envelope(floor),
     )
@@ -294,7 +298,7 @@ def test_two_concurrent_bootstraps_only_one_wins_atomically(monkeypatch):
 
     def publish():
         try:
-            return store.bootstrap(
+            return DynamoDBAnchorBootstrapper(client, table_name="external-anchor-table").bootstrap(
                 floor, authority=AUTH, store_id=STORE,
                 candidate_checkpoint=candidate_envelope(floor),
             )
@@ -313,7 +317,7 @@ def test_direct_advancement_is_disabled_without_atomic_intent_adapter(monkeypatc
     client = AtomicRaceDynamo()
     store = DynamoDBAnchorStore(client, table_name="external-anchor-table")
     floor = make_floor()
-    current = store.bootstrap(
+    current = DynamoDBAnchorBootstrapper(client, table_name="external-anchor-table").bootstrap(
         floor, authority=AUTH, store_id=STORE,
         candidate_checkpoint=candidate_envelope(floor),
     )
