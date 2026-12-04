@@ -24,7 +24,7 @@ jobs:
       - name: Install deps binary-only + build
         run: |
           pip install --upgrade pip
-          pip install --only-binary=:all: openai==1.40.0 httpx==0.28.1 cachetools pytest-asyncio pytest coverage build twine ruff -q
+          pip install --only-binary=:all: openai==1.40.0 httpx==0.28.1 cachetools pytest-asyncio pytest coverage build twine ruff pyyaml -q
           pip install -e . --only-binary=:all: -q || pip install -e . -q
       - name: Upgrade build tooling to patched versions
         run: |
