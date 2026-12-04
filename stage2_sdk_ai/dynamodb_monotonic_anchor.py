@@ -30,23 +30,14 @@ BROKER_CLIENT_KEY_ENV = "AGENT_SANDBOX_AUDIT_PUBLICATION_BROKER_CLIENT_KEY_FILE"
 class DynamoDBAnchorBootstrapper:
     """One-time genesis writer intended only for a separately authorized identity."""
 
-    def __init__(self, client: Any | None = None, *, table_name: str | None = None):
+    def __init__(self, client: Any, *, table_name: str | None = None):
+        if client is None:
+            raise MonotonicAnchorUnavailable(
+                "bootstrap requires an explicitly supplied bootstrap-authorized DynamoDB client"
+            )
         self.table_name = table_name or os.getenv(TABLE_ENV, "").strip()
         if not self.table_name:
             raise MonotonicAnchorUnavailable("independent anchor table is not configured")
-        if client is None:
-            try:
-                import boto3
-            except ImportError as exc:
-                raise MonotonicAnchorUnavailable(
-                    "DynamoDB anchor support requires boto3"
-                ) from exc
-            region = (
-                os.getenv(REGION_ENV)
-                or os.getenv("AWS_REGION")
-                or os.getenv("AWS_DEFAULT_REGION")
-            )
-            client = boto3.client("dynamodb", region_name=region)
         self.client = client
 
     @staticmethod
