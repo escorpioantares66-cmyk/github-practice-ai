@@ -2,7 +2,7 @@
 
 **Assessment authority:** `F03_N3_Live_Testing_Authorization_Readiness_Dossier.pdf`, dated 2026-12-04  
 **Governing verdict:** **NOT READY FOR AUTHORIZATION OF ANY LIVE TESTING**  
-**Register status:** Evidence indexed and reconciled; mandatory independent review and current-head CI gates remain open.  
+**Register status:** PR #66 exact-head CI is green; PR #67's recorded exact-head CI is green but its stacked base has since advanced, leaving the branch one commit behind/diverged. Mandatory independent review remains open.  
 **Tracking issue:** [Issue #63](https://github.com/escorpioantares66-cmyk/github-practice-ai/issues/63)
 
 This register is subordinate to the signed readiness dossier and `docs/F03_N3_DEPLOYMENT_QUALIFICATION_PLAN.md`. It does not amend the dossier, close a finding by implication, or authorize AWS activity.
@@ -23,8 +23,8 @@ The dossier (pp. 2–3) requires, in order: (1) explicit dispositions for remain
 | P2 M1 — validator/transaction TOCTOU | Owner disposition in Issue #63 comment [7396222986](https://github.com/escorpioantares66-cmyk/github-practice-ai/issues/63#issuecomment-7396222986); separate live DynamoDB plan. | **CODE-LEVEL MITIGATION ACCEPTED; LIVE CONCURRENCY QUALIFICATION OPEN.** | Not closed; live evidence requires separate explicit AWS authorization. |
 | P2 M2 — bootstrap separation | PR #67 exact head `47ed122bd70976575306f937cd2aa07d91eba84a`; Issue #63 comment [7396408967](https://github.com/escorpioantares66-cmyk/github-practice-ai/issues/63#issuecomment-7396408967). | **CODE-LEVEL SEPARATION PASS.** Explicit client injection does not prove principal identity or effective IAM. | Code evidence present; independent confirmation and deployed principal/IAM evidence open. |
 | P2 N1 — TLS accept-loop stall | PR #67 substantive technical review recorded in Issue #63 comment [7396131540](https://github.com/escorpioantares66-cmyk/github-practice-ai/issues/63#issuecomment-7396131540). | **PASS WITH NON-BLOCKING FINDINGS** at historical SHA `a58cfa27739126478e7f7bedb4e2df8d22c1e942`; connection/thread exhaustion and timeout cleanup follow-ups remain. | Technical review recorded; dossier-required distinct independent review remains open. |
-| PR #67 exact-head CI | Current head `47ed122bd70976575306f937cd2aa07d91eba84a`; hardened run [47233380567](https://github.com/escorpioantares66-cmyk/github-practice-ai/actions/runs/47233380567) and Linux checkpoint run [47233380242](https://github.com/escorpioantares66-cmyk/github-practice-ai/actions/runs/47233380242). | Both workflows successful; all eight checks green. | Satisfied for PR #67 head only. |
-| PR #66 exact-head CI | Prior head `92191e610d152e80b2b36b5391cc18444daf3a95` hardened run [47149714649](https://github.com/escorpioantares66-cmyk/github-practice-ai/actions/runs/47149714649) failed in Python 3.13 due test PKI certificates missing Authority Key Identifier. A test-fixture-only correction was committed to PR #66 branch as `34fa625e01e8a11f178bc3f36bfab43827c54417`. | New head currently has zero workflow runs/statuses; exact-head CI is **PENDING / NOT GREEN**. | Blocks prerequisite completion. |
+| PR #67 exact-head CI | Head `47ed122bd70976575306f937cd2aa07d91eba84a`; hardened run [47233380567](https://github.com/escorpioantares66-cmyk/github-practice-ai/actions/runs/47233380567) and Linux checkpoint run [47233380242](https://github.com/escorpioantares66-cmyk/github-practice-ai/actions/runs/47233380242). All seven hardened matrix/transport jobs and the Linux checkpoint job succeeded. | **PASS for recorded PR #67 head.** However, compare against the updated base reports `diverged`, `ahead_by=9`, `behind_by=1`, with merge base still `92191e610…`; the base branch is now `34fa625…`. The existing successful runs predate that base movement, so stacked-PR integration validation is not yet current. | Branch synchronization/revalidation remains open; do not claim the current stacked diff is validated. |
+| PR #66 exact-head CI | Final head `34fa625e01e8a11f178bc3f36bfab43827c54417`; hardened run [47266008865](https://github.com/escorpioantares66-cmyk/github-practice-ai/actions/runs/47266008865) and Linux checkpoint run [47266008822](https://github.com/escorpioantares66-cmyk/github-practice-ai/actions/runs/47266008822). All seven hardened matrix/transport jobs and the Linux checkpoint job completed successfully. | **PASS — exact-head CI green** at PR #66 final head. | Satisfied for PR #66 head. |
 | Independent reviewer | Existing P1/P2 review records and owner adjudications use repository-owner identity. | Dossier's distinct second reviewer requirement is **NOT SATISFIED**. | Blocks live-testing authorization. |
 | Q1–Q4 live qualification | No AWS resources, policy attachments, bootstrap, IAM simulation/effective permission evaluation, live DynamoDB, or cryptographic custody qualification performed. | All remain OPEN by design. | Live qualification not authorized. |
 | Live-test authorization instrument | No target account/Region, disposable resource inventory, allowed-operation scope, limits, operator, or cleanup authority has been authorized. | Not prepared/approved. | Blocks live testing. |
@@ -33,7 +33,7 @@ The dossier (pp. 2–3) requires, in order: (1) explicit dispositions for remain
 
 PR #66's prior exact-head failure was isolated in the generated test certificate chain: modern OpenSSL rejected the test certificate because it lacked X.509 Authority Key Identifier / Subject Key Identifier extensions. The same fixture correction already exists on the stacked PR #67 branch. To make the PR #66 baseline independently testable, the fixture-only correction was ported to PR #66 branch in commit `34fa625e01e8a11f178bc3f36bfab43827c54417`. It adds SKI and issuer-derived AKI extensions; it does not disable TLS verification or change production code.
 
-At register creation, GitHub reports zero workflow runs and zero commit statuses for this new PR #66 head. No green exact-head CI is claimed. The review target SHA has changed; any independent review must inspect the new exact head, not the prior `92191e6…` target. PR #67 remains open, draft, and unmerged at `47ed122…`; its base branch relationship must be rechecked after PR #66's branch update.
+Follow-up verification confirms PR #66 exact-head CI is now green: hardened run `47266008865` completed successfully across Python 3.11–3.14 build/test/coverage/lint/security/package jobs and Python 3.13–3.15 SDK transport jobs; Linux checkpoint run `47266008822` also succeeded. PR #67 remains open, draft, and unmerged at `47ed122…`. Comparing its head against its updated base (`34fa625…`) reports `diverged`, nine commits ahead and one behind, with the prior `92191e610…` still the merge base. Its recorded successful CI runs (`47233380567`, `47233380242`) are on the exact PR #67 head but predate the base movement; they do not establish validation of the current stacked integration state.
 
 ## 4. Reviewer independence boundary
 
@@ -41,12 +41,13 @@ The owner-authored review/adjudication records are retained as legitimate owner 
 
 ## 5. Remaining actions before authorization
 
-1. Run and obtain green exact-head CI for PR #66 at `34fa625e01e8a11f178bc3f36bfab43827c54417`; if the run fails, preserve the failure and remediate before review.
-2. Obtain the distinct independent reviewer required by the dossier to review P1 policy and P2 broker/security, including the new PR #66 exact head, PR #67 current head, P2 M2 separation, and N1 lifecycle/resource-exhaustion observations.
-3. Record the independent reviewer’s separate P1, P2, and N1 verdicts and disposition any new findings.
-4. Verify PR #67's base/head relationship after the PR #66 branch update and rerun PR #67 exact-head CI if its effective diff or merge base changed.
-5. Only after items 1–4 are complete, prepare the separate live-test authorization instrument required by the governing plan. Do not use this register or the P2 M1 sub-plan as authorization.
-6. Keep Q1–Q4 live execution unstarted until explicit authorization is issued and all scope/stop/cleanup controls are approved.
+1. PR #66 exact-head CI is complete and green at `34fa625e01e8a11f178bc3f36bfab43827c54417` (runs `47266008865` and `47266008822`).
+2. Resolve PR #67's stacked-branch divergence deliberately: its base is `34fa625…`, its head is `47ed122…`, and compare reports nine commits ahead / one behind. Do not merge or force-update branches as a shortcut; determine the intended stacked-PR synchronization strategy first.
+3. After the PR #67 base relationship is reconciled, obtain current integration CI evidence for the resulting exact diff/head.
+4. Obtain the distinct independent reviewer required by the dossier to review P1 policy and P2 broker/security, including PR #66 final head `34fa625…`, PR #67 final head, P2 M2 separation, and N1 lifecycle/resource-exhaustion observations.
+5. Record the independent reviewer’s separate P1, P2, and N1 verdicts and disposition any new findings.
+6. Only after items 1–5 are complete, prepare the separate live-test authorization instrument required by the governing plan. Do not use this register or the P2 M1 sub-plan as authorization.
+7. Keep Q1–Q4 live execution unstarted until explicit authorization is issued and all scope/stop/cleanup controls are approved.
 
 ## 6. Safety status
 
