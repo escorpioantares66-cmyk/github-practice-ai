@@ -1,0 +1,139 @@
+# F-03 N3 P2-3/P2-4 Runtime Security Contract
+
+**Status:** Proposed contract; failing tests are the executable acceptance criteria.  
+**Target:** Draft PR #68, based on PR #66's current head.  
+**Security posture:** Fail closed. No production keys, AWS credentials, or live resources belong in this repository.
+
+## 1. Security boundaries and trust roles
+
+The broker is the sole runtime component authorized to perform intent-table and anchor-table mutations. It owns verification logic and loads only public verification keys. Private signing keys remain outside the broker and are controlled by their respective authorities.
+
+Two independent trust domains are mandatory:
+
+- **Publisher registry:** public keys authorized to sign publisher transition proofs.
+- **Custodian registry:** public keys authorized to sign independent custodian witnesses.
+
+The registries are separately configured, separately loaded, and separately governed. A key ID or public-key fingerprint must not be accepted in both roles. A publisher key cannot satisfy the custodian role, and vice versa. Missing, malformed, duplicate, unknown, revoked, expired (if validity bounds are configured), wrong-algorithm, or wrong-role entries reject verification.
+
+The broker must never accept a boolean verification result, caller-supplied verifier callback, or caller-selected trust registry as proof of authenticity.
+
+## 2. Canonical signed transition-proof format
+
+The proof object has exactly these top-level fields:
+
+```json
+{
+  "schema_version": 1,
+  "claims": {
+    "action": "commit",
+    "store_id": "store-1",
+    "intent_id": "intent-1",
+    "expected_generation": 4,
+    "transition_version": 1,
+    "fencing_token": 1,
+    "anchor_sha256": "<64 lowercase hex>",
+    "proposed_anchor_sha256": "<64 lowercase hex>",
+    "issued_at": 1790000000,
+    "nonce": "unique-operation-nonce"
+  },
+  "publisher_signature": {
+    "alg": "Ed25519",
+    "kid": "publisher-key-2026-01",
+    "signature": "<base64url-no-padding>"
+  },
+  "custodian_signature": {
+    "alg": "Ed25519",
+    "kid": "custodian-key-2026-01",
+    "signature": "<base64url-no-padding>"
+  }
+}
+```
+
+The `claims` object has exactly the ten fields shown above. The action must be one of `commit`, `fence`, or `abandon`. Claim types are strict: booleans are not integers; IDs follow the existing broker ID grammar; digests are lowercase SHA-256 hex; timestamps are integer Unix seconds; nonce is a non-empty valid ID.
+
+Both signers sign the same canonical claims bytes, but use different domain-separation prefixes:
+
+- Publisher: UTF-8 bytes of `F03-N3-PUBLISHER-TRANSITION-PROOF-V1\n` followed by canonical claims JSON.
+- Custodian: UTF-8 bytes of `F03-N3-CUSTODIAN-TRANSITION-WITNESS-V1\n` followed by canonical claims JSON.
+
+Canonical JSON is UTF-8, sorted object keys, compact separators `(',', ':')`, no NaN/Infinity, and no ASCII escaping. Signatures are standard Ed25519 signatures encoded as unpadded base64url. The envelope algorithm must be exactly `Ed25519`; no algorithm negotiation or fallback is allowed.
+
+The broker verifies each signature independently using its corresponding registry. The `kid` must resolve to an active key in the correct registry. The same key material may not be registered under both roles. Both signatures must validate against the identical canonical claims object.
+
+## 3. Freshness, scope, replay, and state binding
+
+The broker and transaction adapter retain the existing proof-age limit (60 seconds by default) and trusted clock requirements. Reject future-issued proofs, expired proofs, malformed nonces, and invalid claims before any mutation.
+
+For every transition, compare all security-relevant claims against durable intent state and the requested operation: action, store, intent, expected generation, transition version, fencing token, expected-anchor digest, and proposed-anchor digest. Do not treat a valid signature as authorization to change scope.
+
+Replay behavior remains bounded by the existing durable state machine and stored proof identity. A replay is acceptable only where the existing idempotent transition semantics explicitly permit the exact same proof; a different proof or changed claims cannot reuse the operation.
+
+## 4. Trust registry document format
+
+Each registry is a separate UTF-8 JSON document:
+
+```json
+{
+  "schema_version": 1,
+  "role": "publisher",
+  "keys": [
+    {
+      "kid": "publisher-key-2026-01",
+      "alg": "Ed25519",
+      "public_key": "<base64url-32-byte-public-key>",
+      "status": "active"
+    }
+  ]
+}
+```
+
+The custodian document uses `"role": "custodian"` and its own independently governed key set. Exact schema validation is required; duplicate JSON object keys, duplicate key IDs, duplicate public-key material within or across roles, invalid base64url, non-32-byte public keys, unknown status values, and role mismatch reject loading. Only `active` keys verify. Revoked keys remain explicitly represented as `"status": "revoked"` and never verify.
+
+Registry content is supplied through broker-owned configuration (for example, separately mounted read-only files or separately managed secret/configuration references). Registry paths and contents must not be accepted from HTTP requests. No private key material is stored in either registry.
+
+## 5. Production startup (P2-3)
+
+There must be one documented production composition path. It must construct, rather than accept arbitrary caller-provided verification callbacks:
+
+1. the publisher registry loader and native Ed25519 publisher verifier;
+2. the independently configured custodian registry loader and native Ed25519 custodian verifier;
+3. the trusted S3 floor/candidate validator using broker-owned configuration and the required read-only S3 client;
+4. the DynamoDB transaction adapter wired to those verifiers;
+5. the broker server with the mandatory certificate-scope registry.
+
+Startup must fail before binding/listening if any registry, key, dependency, S3/DynamoDB client, table name, trust-store setting, TLS identity, client CA, or scope configuration is absent or malformed. There is no test callback, permissive validator, or environment-free fallback in the production factory. Test-only construction may remain available but must be clearly separate from the production entry point.
+
+## 6. Certificate-to-scope authorization (P2-4)
+
+A client certificate fingerprint authorizes an explicit set of `(authority, store_id)` pairs. A certificate allow-list alone is insufficient.
+
+The scope registry is broker-owned configuration, with exact schema and normalized SHA-256 certificate fingerprints. Each certificate entry contains one or more explicit authority/store pairs. Empty scopes, duplicate entries, malformed fingerprints, unknown fields, and ambiguous mappings reject loading.
+
+Authorization is required on all four lifecycle operations:
+
+- `open`: authorize the authenticated client certificate for the request's authority and store before validation or reservation. Persist the authority and store scope on the durable intent record.
+- `commit`, `fence`, `abandon`: authorize the authenticated certificate against the authority and store persisted on the intent record. Do not trust an authority supplied by the caller, proof claims, or a request body to redefine the stored scope.
+- Every denial occurs before any transaction/mutation call. Denied operations produce zero mutation calls.
+- The mTLS certificate fingerprint must be derived from the authenticated TLS peer certificate, not from a request header or JSON field.
+
+The v1 deployment recommendation remains one broker instance per `(authority, store_id)`, but this does not replace explicit certificate scope enforcement.
+
+## 7. Required adversarial acceptance tests
+
+The test suite must demonstrate:
+
+- valid publisher and custodian Ed25519 signatures over identical claims succeed;
+- wrong-role keys, reused key material, unknown/revoked key IDs, malformed registries, duplicate keys, invalid signature encoding, altered claims, and invalid signatures fail closed;
+- registry loading fails for absent or malformed configuration;
+- production startup fails before listener creation when any trusted dependency or scope registry is absent;
+- a certificate mapped to one scope cannot open or transition another scope;
+- commit/fence/abandon use the durable stored authority and store scope, not caller-supplied values;
+- unauthorized requests produce zero adapter mutation calls;
+- no request-supplied certificate identity or registry can override authenticated/configured values;
+- existing canonicalization, freshness, fencing, durable replay, and checkpoint validation regressions remain covered.
+
+## 8. Evidence and non-claims
+
+Unit tests and CI establish code behavior only. They do not prove independent key custody, registry administration separation, workload identity isolation, certificate issuance governance, host/network isolation, or effective AWS permissions. Those remain independent review and deployment-qualification gates.
+
+This draft contract does not authorize AWS provisioning, IAM changes, live qualification, deployment, or merging.
