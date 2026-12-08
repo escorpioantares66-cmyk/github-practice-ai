@@ -11,9 +11,10 @@ import hashlib
 import importlib
 import json
 
+import pytest
+
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-import pytest
 
 
 DOMAIN_PUBLISHER = b"F03-N3-PUBLISHER-TRANSITION-PROOF-V1\n"
