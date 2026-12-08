@@ -204,6 +204,14 @@ def test_broker_rejects_trusted_floor_id_substitution():
     _assert_rejected_without_reservation(current, payload, s3)
 
 
+def test_broker_rejects_trusted_floor_timestamp_substitution():
+    current, floor, candidate, payload = _scenario()
+    altered = dict(floor, created_at=floor["created_at"] + 1.0)
+    s3 = _FakeS3(altered, candidate)
+
+    _assert_rejected_without_reservation(current, payload, s3)
+
+
 def test_broker_rejects_candidate_timestamp_beyond_clock_skew():
     current, floor, candidate, payload = _scenario(candidate_created_at=1_031.0)
     s3 = _FakeS3(floor, candidate)
