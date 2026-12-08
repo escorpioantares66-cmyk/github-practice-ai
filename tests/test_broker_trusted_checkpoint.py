@@ -80,6 +80,7 @@ def _scenario(*, candidate_created_at=1_020.0):
     }
     payload = {
         "store_id": STORE_ID,
+        "intent_id": "intent-test",
         "authority": AUTHORITY,
         "expected_generation": 1,
         "expected_anchor_json": json.dumps(
@@ -96,6 +97,11 @@ class _FakeAdapter:
 
     def __init__(self, current):
         self.current = current
+        self.calls = []
+
+    def open_intent(self, **kwargs):
+        self.calls.append(kwargs)
+        return {"status": "OPEN", "store_id": kwargs["store_id"]}
 
     @staticmethod
     def _anchor_key(store_id):
@@ -146,6 +152,19 @@ def _validator(adapter, s3):
     )
 
 
+def _assert_rejected_without_reservation(current, payload, s3):
+    adapter = _FakeAdapter(current)
+    validator = _validator(adapter, s3)
+    with pytest.raises(publication_intent_broker.BrokerRequestError):
+        publication_intent_broker.dispatch_broker_request(
+            adapter,
+            "/v1/intents/open",
+            payload,
+            open_intent_validator=validator,
+        )
+    assert adapter.calls == []
+
+
 def test_broker_reads_trusted_floor_and_exact_pinned_candidate_version():
     current, floor, candidate, payload = _scenario()
     s3 = _FakeS3(floor, candidate)
@@ -166,8 +185,7 @@ def test_broker_rejects_s3_returning_a_different_candidate_version():
     current, floor, candidate, payload = _scenario()
     s3 = _FakeS3(floor, candidate, returned_version="attacker-version")
 
-    with pytest.raises(publication_intent_broker.BrokerRequestError):
-        _validator(_FakeAdapter(current), s3)(payload)
+    _assert_rejected_without_reservation(current, payload, s3)
 
 
 def test_broker_rejects_candidate_content_that_does_not_match_anchor_pin():
@@ -179,7 +197,7 @@ def test_broker_rejects_candidate_content_that_does_not_match_anchor_pin():
         _validator(_FakeAdapter(current), s3)(payload)
 
 
-def test_broker_rejects_trusted_floor_id_or_timestamp_substitution():
+def test_broker_rejects_trusted_floor_id_substitution():
     current, floor, candidate, payload = _scenario()
     altered = dict(floor, checkpoint_id="f" * 32)
     s3 = _FakeS3(altered, candidate)
