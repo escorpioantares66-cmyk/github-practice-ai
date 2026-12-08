@@ -8,8 +8,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from stage2_sdk_ai import external_monotonic_anchor as anchor
-from stage2_sdk_ai import publication_intent_broker as broker
+from stage2_sdk_ai import (
+    external_monotonic_anchor as anchor,
+    publication_intent_broker as broker,
+)
 
 
 AUTHORITY = "sandbox"
