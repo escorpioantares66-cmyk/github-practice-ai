@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  Least-privilege DynamoDB policy for the isolated publication-intent broker.
+  Least-privilege runtime policy for the isolated publication-intent broker.
   Attach only to the broker workload role. The publisher receives the separate
   read-only policy. Genesis/bootstrap authority is separate and is not granted here.
 Parameters:
@@ -10,6 +10,14 @@ Parameters:
   IntentTableArn:
     Type: String
     Description: ARN of the publication intent table
+  TrustedFloorObjectArn:
+    Type: String
+    Description: Exact S3 object ARN for the operator-controlled trusted-floor manifest
+    AllowedPattern: "^arn:[^:]+:s3:::[^*?]+$"
+  CandidateCheckpointObjectArn:
+    Type: String
+    Description: Exact S3 object ARN for the versioned candidate checkpoint
+    AllowedPattern: "^arn:[^:]+:s3:::[^*?]+$"
 Resources:
   PublicationIntentRuntimePolicy:
     Type: AWS::IAM::ManagedPolicy
@@ -29,6 +37,21 @@ Resources:
           # not a standalone DynamoDB API operation. The Service Authorization
           # Reference does not list EnclosingOperation for this action, so do
           # not attach the disputed condition key to this statement.
+          # The broker reads only the operator-controlled floor manifest and
+          # the exact pinned candidate object version. It receives no S3 write,
+          # delete, list, or bucket-administration permission.
+          - Sid: BrokerReadTrustedFloorManifest
+            Effect: Allow
+            Action:
+              - s3:GetObject
+            Resource:
+              - !Ref TrustedFloorObjectArn
+          - Sid: BrokerReadPinnedCandidateVersion
+            Effect: Allow
+            Action:
+              - s3:GetObjectVersion
+            Resource:
+              - !Ref CandidateCheckpointObjectArn
           - Sid: BrokerConditionCheckTransactionMember
             Effect: Allow
             Action:
