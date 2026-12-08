@@ -352,6 +352,12 @@ class IntentTransactionAdapter:
         intent = self._get_intent(store_id, intent_id)
         state = intent.get("status", {}).get("S")
         if state == "COMMITTED":
+            if (
+                isinstance(expected_generation, bool)
+                or not isinstance(expected_generation, int)
+                or intent.get("expected_generation", {}).get("N") != str(expected_generation)
+            ):
+                raise IntentConflict("committed intent generation does not match replay request")
             proof_id = _proof_id(proof)
             if self._verify_replay(
                 proof,
