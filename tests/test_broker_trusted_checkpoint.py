@@ -173,7 +173,7 @@ def test_broker_rejects_candidate_content_that_does_not_match_anchor_pin():
     altered = dict(candidate, checkpoint_id="f" * 32)
     s3 = _FakeS3(floor, altered)
 
-    with pytest.raises(Exception):
+    with pytest.raises(BrokerRequestError):
         _validator(_FakeAdapter(current), s3)(payload)
 
 
@@ -182,7 +182,7 @@ def test_broker_rejects_trusted_floor_id_or_timestamp_substitution():
     altered = dict(floor, checkpoint_id="f" * 32)
     s3 = _FakeS3(altered, candidate)
 
-    with pytest.raises(Exception):
+    with pytest.raises(BrokerRequestError):
         _validator(_FakeAdapter(current), s3)(payload)
 
 
@@ -190,14 +190,17 @@ def test_broker_rejects_candidate_timestamp_beyond_clock_skew():
     current, floor, candidate, payload = _scenario(candidate_created_at=1_031.0)
     s3 = _FakeS3(floor, candidate)
 
-    with pytest.raises(Exception):
+    with pytest.raises(BrokerRequestError):
         _validator(_FakeAdapter(current), s3)(payload)
 
 
 def test_broker_rejects_future_trusted_floor_timestamp_beyond_clock_skew():
-    current, floor, candidate, payload = _scenario()
-    altered = dict(floor, created_at=1_031.0)
-    s3 = _FakeS3(altered, candidate)
+    current, floor, candidate, payload = _scenario(candidate_created_at=1_040.0)
+    floor["created_at"] = 1_031.0
+    payload["proposed_anchor"] = build_anchor(
+        floor, authority=AUTHORITY, store_id=STORE_ID, generation=2
+    )
+    s3 = _FakeS3(floor, candidate)
 
-    with pytest.raises(Exception):
+    with pytest.raises(BrokerRequestError, match="too far in the future"):
         _validator(_FakeAdapter(current), s3)(payload)
