@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -95,7 +94,7 @@ class TrustRegistry:
     keys: dict[str, TrustedEd25519Key]
 
     @classmethod
-    def from_json(cls, document: str | bytes, *, expected_role: str) -> "TrustRegistry":
+    def from_json(cls, document: str | bytes, *, expected_role: str) -> TrustRegistry:
         if expected_role not in {"publisher", "custodian"}:
             raise TrustConfigurationError("unsupported trust registry role")
         try:
