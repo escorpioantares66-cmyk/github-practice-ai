@@ -172,6 +172,53 @@ def test_commit_atomically_updates_anchor_and_intent_state():
     assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == {"S": "COMMITTED"}  # noqa: E501
 
 
+def test_commit_proof_replay_is_idempotent_without_another_transaction():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(
+        authority="sandbox", store_id="s1", intent_id="i1",
+        expected_generation=4, expected_anchor_json='{"generation":4}',
+        proposed_anchor={"generation": 5},
+    )
+    proof = proof_for(client, "i1", "commit")
+    first = adapter.commit_intent(
+        store_id="s1", intent_id="i1", expected_generation=4, proof=proof
+    )
+    transaction_count = len(client.transactions)
+
+    replay = adapter.commit_intent(
+        store_id="s1", intent_id="i1", expected_generation=4, proof=proof
+    )
+
+    assert replay == first
+    assert len(client.transactions) == transaction_count
+    assert client.items[("anchor", (("store_id", "s1"),))]["generation"]["N"] == "5"
+
+
+def test_commit_proof_replay_rejects_mismatched_expected_generation():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(
+        authority="sandbox", store_id="s1", intent_id="i1",
+        expected_generation=4, expected_anchor_json='{"generation":4}',
+        proposed_anchor={"generation": 5},
+    )
+    proof = proof_for(client, "i1", "commit")
+    adapter.commit_intent(
+        store_id="s1", intent_id="i1", expected_generation=4, proof=proof
+    )
+    transaction_count = len(client.transactions)
+    anchor_before = copy.deepcopy(client.items[("anchor", (("store_id", "s1"),))])
+
+    with pytest.raises(IntentConflict, match="generation"):
+        adapter.commit_intent(
+            store_id="s1", intent_id="i1", expected_generation=5, proof=proof
+        )
+
+    assert len(client.transactions) == transaction_count
+    assert client.items[("anchor", (("store_id", "s1"),))] == anchor_before
+
+
 def test_commit_vs_fence_race_has_one_winner():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
