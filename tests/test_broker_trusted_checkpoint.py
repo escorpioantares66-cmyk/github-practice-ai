@@ -311,3 +311,13 @@ def test_broker_and_publisher_s3_policy_scopes_are_read_only_and_separated():
     }
     assert bucket_deny["Effect"] == "Deny"
     assert bucket_deny["Resource"] == ["TrustedCheckpointBucketArn"]
+    operator_deny = next(
+        item for item in publisher_statements
+        if item["Sid"] == "DenyPublisherTrustStoreOperatorAccess"
+    )
+    assert operator_deny["Effect"] == "Deny"
+    assert {
+        "sts:AssumeRole", "iam:PassRole", "iam:UpdateAssumeRolePolicy",
+        "iam:AttachRolePolicy", "iam:PutRolePolicy",
+    }.issubset(set(operator_deny["Action"]))
+    assert operator_deny["Resource"] == ["TrustedCheckpointOperatorRoleArn"]
