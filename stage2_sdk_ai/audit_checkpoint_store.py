@@ -6,6 +6,7 @@ an operator-controlled action using separate AWS credentials.
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from pathlib import Path
@@ -138,6 +139,7 @@ def verify_sandbox_audit_log_from_s3(
     store_id: str | None = None,
     now: float | None = None,
     max_age_seconds: float | None = None,
+    max_future_skew_seconds: float | None = None,
     max_unanchored_suffix: int | None = None,
     reserve_unanchored_events: int = 0,
 ) -> dict[str, Any]:
@@ -160,6 +162,9 @@ def verify_sandbox_audit_log_from_s3(
     )
     trusted_store_id = store_id or os.getenv("AGENT_SANDBOX_AUDIT_STORE_ID", "").strip()
     raw_max_age = os.getenv("AGENT_SANDBOX_AUDIT_CHECKPOINT_MAX_AGE_SECONDS", "")
+    raw_future_skew = os.getenv(
+        "AGENT_SANDBOX_AUDIT_CHECKPOINT_MAX_FUTURE_SKEW_SECONDS", ""
+    )
     raw_max_suffix = os.getenv("AGENT_SANDBOX_AUDIT_MAX_UNANCHORED_SUFFIX", "")
 
     if not bucket_name or not candidate_key or not floor_key or candidate_key == floor_key:
@@ -173,6 +178,23 @@ def verify_sandbox_audit_log_from_s3(
             raise AuditCheckpointStoreError(
                 "Sandbox checkpoint maximum age policy is not configured"
             ) from exc
+    if max_future_skew_seconds is None:
+        try:
+            max_future_skew_seconds = float(raw_future_skew)
+        except (TypeError, ValueError) as exc:
+            raise AuditCheckpointStoreError(
+                "Sandbox checkpoint future clock-skew policy is not configured"
+            ) from exc
+    if (
+        isinstance(max_future_skew_seconds, bool)
+        or not isinstance(max_future_skew_seconds, (int, float))
+        or not math.isfinite(max_future_skew_seconds)
+        or max_future_skew_seconds < 0
+        or max_future_skew_seconds > 60
+    ):
+        raise AuditCheckpointStoreError(
+            "Sandbox checkpoint future clock skew must be between 0 and 60 seconds"
+        )
     if max_unanchored_suffix is None:
         try:
             if not raw_max_suffix or not raw_max_suffix.isascii() or not raw_max_suffix.isdecimal():
@@ -245,6 +267,7 @@ def verify_sandbox_audit_log_from_s3(
             trusted_floor=floor,
             now=time.time() if now is None else now,
             max_age_seconds=max_age_seconds,
+            max_future_skew_seconds=max_future_skew_seconds,
             max_unanchored_suffix=max_unanchored_suffix,
             reserve_unanchored_events=reserve_unanchored_events,
             candidate_version_id=actual_version_id,
