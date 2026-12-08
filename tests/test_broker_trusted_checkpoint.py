@@ -201,8 +201,7 @@ def test_broker_rejects_trusted_floor_id_substitution():
     altered = dict(floor, checkpoint_id="f" * 32)
     s3 = _FakeS3(altered, candidate)
 
-    with pytest.raises(publication_intent_broker.BrokerRequestError):
-        _validator(_FakeAdapter(current), s3)(payload)
+    _assert_rejected_without_reservation(current, payload, s3)
 
 
 def test_broker_rejects_candidate_timestamp_beyond_clock_skew():
