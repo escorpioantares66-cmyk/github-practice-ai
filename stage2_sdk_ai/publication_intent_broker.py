@@ -16,9 +16,9 @@ import json
 import math
 import os
 import re
-import time
 import ssl
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -167,7 +167,9 @@ def make_anchor_advancement_validator(
         try:
             max_future_skew_seconds = float(raw_skew)
         except (TypeError, ValueError) as exc:
-            raise BrokerRequestError("broker checkpoint clock-skew policy is not configured") from exc
+            raise BrokerRequestError(
+                "broker checkpoint clock-skew policy is not configured"
+            ) from exc
     if (
         not bucket_name
         or not candidate_key
@@ -251,7 +253,9 @@ def make_anchor_advancement_validator(
             version_id=candidate_version_id,
         )
         if actual_version_id != candidate_version_id:
-            raise BrokerRequestError("S3 returned a candidate version different from the trusted pin")
+            raise BrokerRequestError(
+                "S3 returned a candidate version different from the trusted pin"
+            )
         try:
             candidate = checkpoint_integrity.parse_checkpoint(
                 candidate_raw, authority=authority, store_id=requested_store_id
