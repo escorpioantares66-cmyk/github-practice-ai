@@ -96,3 +96,102 @@ def test_s3_checkpoint_closes_response_body_when_oversized():
             client, bucket="private-checkpoints", key="audit/latest.json"
         )
     assert client.body.closed
+
+
+
+def test_sandbox_s3_verifier_uses_shared_future_clock_skew(monkeypatch):
+    from stage2_sdk_ai import (
+        audit_checkpoint_integrity as integrity,
+    )
+    from stage2_sdk_ai import (
+        dynamodb_monotonic_anchor as anchor_store,
+    )
+    from stage2_sdk_ai import (
+        external_monotonic_anchor as anchor,
+    )
+
+    store_id = "sandbox-store-test"
+    candidate = {
+        "format_version": 1,
+        "authority": integrity.SANDBOX_AUTHORITY,
+        "store_id": store_id,
+        "sequence": 5,
+        "head_hash": "5" * 64,
+        "legacy_entries": 0,
+        "created_at": 1_020.0,
+        "checkpoint_id": "c" * 32,
+    }
+    floor = {
+        "authority": integrity.SANDBOX_AUTHORITY,
+        "store_id": store_id,
+        "sequence": 4,
+        "head_hash": "4" * 64,
+        "legacy_entries": 0,
+        "created_at": 980.0,
+        "checkpoint_id": "b" * 32,
+        "candidate_version_id": "candidate-v1",
+        "candidate_sequence": 5,
+        "candidate_head_hash": "5" * 64,
+        "candidate_legacy_entries": 0,
+        "candidate_created_at": 1_020.0,
+        "candidate_checkpoint_id": "c" * 32,
+    }
+    trusted_anchor = anchor.build_anchor(
+        floor,
+        authority=integrity.SANDBOX_AUTHORITY,
+        store_id=store_id,
+        generation=1,
+    )
+
+    class FakeS3:
+        def __init__(self):
+            self.calls = []
+
+        def get_object(self, **kwargs):
+            self.calls.append(dict(kwargs))
+            payload = (
+                json.dumps(floor).encode()
+                if kwargs["Key"] == "trusted-floor.json"
+                else json.dumps(candidate).encode()
+            )
+            response = {"Body": io.BytesIO(payload)}
+            if "VersionId" in kwargs:
+                response["VersionId"] = kwargs["VersionId"]
+            return response
+
+    class FakeAnchorStore:
+        def read(self, *, store_id):
+            assert store_id == "sandbox-store-test"
+            return trusted_anchor
+
+    monkeypatch.setattr(
+        anchor_store, "get_configured_anchor_store", lambda: FakeAnchorStore()
+    )
+    captured = {}
+    monkeypatch.setattr(
+        integrity,
+        "verify_checkpoint_with_policy",
+        lambda checkpoint, **kwargs: captured.update(kwargs)
+        or {"policy_accepted": True},
+    )
+    s3 = FakeS3()
+
+    result = audit_checkpoint_store.verify_sandbox_audit_log_from_s3(
+        s3,
+        bucket="trust-bucket",
+        checkpoint_key="candidate.json",
+        trusted_floor_key="trusted-floor.json",
+        store_id=store_id,
+        now=1_000.0,
+        max_age_seconds=100.0,
+        max_future_skew_seconds=30.0,
+        max_unanchored_suffix=10,
+    )
+
+    assert result["external_anchor_verified"] is True
+    assert captured["max_future_skew_seconds"] == 30.0
+    assert s3.calls[1] == {
+        "Bucket": "trust-bucket",
+        "Key": "candidate.json",
+        "VersionId": "candidate-v1",
+    }

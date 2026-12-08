@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from stage2_sdk_ai.publication_intent_broker import dispatch_broker_request
 from stage2_sdk_ai.publication_intent_transactions import (
     IntentConflict,
     IntentTransactionAdapter,
@@ -339,7 +340,10 @@ def test_proof_claim_scope_and_freshness_are_enforced():
 
 def test_anchor_store_advance_uses_reserved_token_and_atomic_transaction(monkeypatch):
     from stage2_sdk_ai import audit_checkpoint_integrity as integrity
-    from stage2_sdk_ai.dynamodb_monotonic_anchor import DynamoDBAnchorStore
+    from stage2_sdk_ai.dynamodb_monotonic_anchor import (
+        DynamoDBAnchorBootstrapper,
+        DynamoDBAnchorStore,
+    )
 
     monkeypatch.setattr(integrity, "verify_checkpoint", lambda *args, **kwargs: {"valid": True})
     floor0 = {
@@ -366,12 +370,31 @@ def test_anchor_store_advance_uses_reserved_token_and_atomic_transaction(monkeyp
         "candidate_head_hash": "1" * 64, "candidate_created_at": 101,
     }
     client = DeterministicDynamo()
+    from stage2_sdk_ai.publication_intent_transactions import IntentTransactionAdapter
+
+    adapter = IntentTransactionAdapter(
+        client, anchor_table="anchor", intent_table="intents",
+        proof_verifier=lambda proof: proof.get("signature_valid") is True,
+        custodian_verifier=lambda proof: proof.get("custodian_verified") is True,
+    )
+
+    class TestBroker:
+        def open_intent(self, **kwargs):
+            assert kwargs["authority"] == "sandbox"
+            assert kwargs["candidate_checkpoint"] == envelope(floor1)
+            return adapter.open_intent(**{
+                key: value for key, value in kwargs.items()
+                if key not in {"authority", "candidate_checkpoint"}
+            })
+
+        def commit_intent(self, **kwargs):
+            return adapter.commit_intent(**kwargs)
+
     store = DynamoDBAnchorStore(
         client, table_name="anchor", intent_table_name="intents",
-        transition_proof_verifier=lambda proof: proof.get("signature_valid") is True,
-        custodian_proof_verifier=lambda proof: proof.get("custodian_verified") is True,
+        publication_broker=TestBroker(),
     )
-    current = store.bootstrap(
+    current = DynamoDBAnchorBootstrapper(client, table_name="anchor").bootstrap(
         floor0, authority="sandbox", store_id="s1", candidate_checkpoint=envelope(floor0)
     )
     def issue(reservation):
@@ -393,6 +416,39 @@ def test_anchor_store_advance_uses_reserved_token_and_atomic_transaction(monkeyp
     assert client.items[("anchor", (("store_id", "s1"),))]["generation"] == {"N": "2"}
     assert client.items[("intents", (("intent_id", "intent-1"), ("store_id", "s1")))]["status"] == {"S": "COMMITTED"}  # noqa: E501
     assert len(client.transactions) == 2
+
+
+
+
+def test_broker_validation_to_reservation_anchor_race_fails_closed():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    expected_json = '{"generation":4}'
+    payload = {
+        "store_id": "s1", "intent_id": "race-intent",
+        "expected_generation": 4, "expected_anchor_json": expected_json,
+        "proposed_anchor": {"generation": 5}, "authority": "sandbox",
+        "candidate_checkpoint": {"sequence": 5},
+    }
+
+    def validate_then_race(request):
+        # Model successful broker validation followed by an out-of-band
+        # replacement before the atomic reservation transaction is submitted.
+        assert request["expected_anchor_json"] == expected_json
+        live = client.items[("anchor", (("store_id", "s1"),))]
+        assert live["generation"]["N"] == "4"
+        live["anchor_json"] = {"S": '{"generation":4,"changed":true}'}
+        return True
+
+    with pytest.raises(IntentConflict):
+        dispatch_broker_request(
+            adapter, "/v1/intents/open", payload,
+            open_intent_validator=validate_then_race,
+        )
+
+    assert ("intents", (("intent_id", "race-intent"), ("store_id", "s1"))) not in client.items
+    assert ("intents", (("intent_id", "CURRENT"), ("store_id", "s1"))) not in client.items
+    assert client.items[("anchor", (("store_id", "s1"),))]["generation"]["N"] == "4"
 
 
 
@@ -479,23 +535,198 @@ def test_proof_rejects_fencing_token_and_transition_version_mismatch(claim, valu
         adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof)
 
 
-def test_runtime_policy_template_denies_direct_mutations_on_both_tables():
+def test_broker_policy_grants_only_required_transaction_member_actions():
+    import yaml
+
+    class CloudFormationLoader(yaml.SafeLoader):
+        pass
+
+    CloudFormationLoader.add_multi_constructor(
+        "!", lambda loader, tag_suffix, node: loader.construct_scalar(node)
+    )
     policy_path = (
         Path(__file__).parents[1]
         / "infra"
         / "monotonic-anchor"
         / "publication-intent-runtime-policy.yaml"
     )
-    policy = policy_path.read_text(encoding="utf-8")
-    assert "dynamodb:GetItem" in policy
-    assert "dynamodb:TransactWriteItems" in policy
-    deny_block = policy.split("Sid: DenyNonTransactionalMutation", 1)[1]
-    for action in (
+    template = yaml.load(
+        policy_path.read_text(encoding="utf-8"), Loader=CloudFormationLoader
+    )
+    statements = template["Resources"]["PublicationIntentRuntimePolicy"]["Properties"][
+        "PolicyDocument"
+    ]["Statement"]
+    by_sid = {statement["Sid"]: statement for statement in statements}
+    table_resources = ["AnchorTableArn", "IntentTableArn"]
+
+    # These are the complete Allow grants: DynamoDB transaction members plus
+    # the two exact S3 reads required for trusted checkpoint verification.
+    allow_statements = [s for s in statements if s["Effect"] == "Allow"]
+    assert {s["Sid"] for s in allow_statements} == {
+        "BrokerConsistentReads",
+        "BrokerConditionCheckTransactionMember",
+        "BrokerTransactionalPutMember",
+        "BrokerReadTrustedFloorManifest",
+        "BrokerReadPinnedCandidateVersion",
+    }
+    assert by_sid["BrokerConsistentReads"]["Action"] == ["dynamodb:GetItem"]
+    assert by_sid["BrokerConditionCheckTransactionMember"]["Action"] == [
+        "dynamodb:ConditionCheckItem"
+    ]
+    assert by_sid["BrokerTransactionalPutMember"]["Action"] == ["dynamodb:PutItem"]
+
+    assert by_sid["BrokerReadTrustedFloorManifest"]["Action"] == ["s3:GetObject"]
+    assert by_sid["BrokerReadTrustedFloorManifest"]["Resource"] == [
+        "TrustedFloorObjectArn"
+    ]
+    assert by_sid["BrokerReadPinnedCandidateVersion"]["Action"] == [
+        "s3:GetObjectVersion"
+    ]
+    assert by_sid["BrokerReadPinnedCandidateVersion"]["Resource"] == [
+        "CandidateCheckpointObjectArn"
+    ]
+
+    assert by_sid["BrokerConsistentReads"]["Resource"] == table_resources
+    assert by_sid["BrokerConditionCheckTransactionMember"]["Resource"] == [
+        "AnchorTableArn"
+    ]
+    assert by_sid["BrokerTransactionalPutMember"]["Resource"] == table_resources
+
+    # ConditionCheckItem is not assigned the undocumented condition key.
+    assert "Condition" not in by_sid["BrokerConditionCheckTransactionMember"]
+    # PutItem is constrained to TransactWriteItems and denied otherwise.
+    assert by_sid["BrokerTransactionalPutMember"]["Condition"] == {
+        "StringEquals": {
+            "dynamodb:EnclosingOperation": "TransactWriteItems"
+        }
+    }
+    assert by_sid["DenyNonTransactionalItemMutation"]["Action"] == [
+        "dynamodb:PutItem"
+    ]
+    assert by_sid["DenyNonTransactionalItemMutation"]["Condition"] == {
+        "StringNotEquals": {
+            "dynamodb:EnclosingOperation": "TransactWriteItems"
+        }
+    }
+
+    assert by_sid["DenyUnsupportedItemMutationActions"]["Action"] == [
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+    ]
+    assert by_sid["DenyBatchAndPartiQLMutation"]["Action"] == [
+        "dynamodb:BatchWriteItem",
+        "dynamodb:PartiQLDelete",
+        "dynamodb:PartiQLInsert",
+        "dynamodb:PartiQLUpdate",
+    ]
+    for sid in (
+        "DenyNonTransactionalItemMutation",
+        "DenyUnsupportedItemMutationActions",
+        "DenyBatchAndPartiQLMutation",
+    ):
+        assert by_sid[sid]["Effect"] == "Deny"
+        assert by_sid[sid]["Resource"] == table_resources
+
+    # The adapter's actual TransactWriteItems payloads contain only Put and
+    # ConditionCheck members; fail if a future code change adds a new member
+    # without an explicit policy review.
+    import re
+
+    adapter_path = (
+        Path(__file__).parents[1]
+        / "stage2_sdk_ai"
+        / "publication_intent_transactions.py"
+    )
+    adapter_source = adapter_path.read_text(encoding="utf-8")
+    transaction_members = set(
+        re.findall(r'"(Put|ConditionCheck|Update|Delete)"\s*:', adapter_source)
+    )
+    assert transaction_members == {"Put", "ConditionCheck"}
+
+    # The only ConditionCheck emitted by the adapter targets the anchor table.
+    condition_check_tables = re.findall(
+        r'"ConditionCheck"\s*:\s*\{\s*"TableName"\s*:\s*self\.(\w+)',
+        adapter_source,
+    )
+    assert condition_check_tables == ["anchor_table"]
+
+    # No unsupported or standalone transaction API action can enter an Allow.
+    allowed_actions = {
+        action for statement in allow_statements for action in statement["Action"]
+    }
+    assert {
+        action for action in allowed_actions if action.startswith("dynamodb:")
+    } == {
+        "dynamodb:GetItem",
+        "dynamodb:ConditionCheckItem",
+        "dynamodb:PutItem",
+    }
+    assert {
+        action for action in allowed_actions if action.startswith("s3:")
+    } == {"s3:GetObject", "s3:GetObjectVersion"}
+    assert "dynamodb:TransactWriteItems" not in allowed_actions
+
+
+
+def test_publisher_policy_is_read_only_and_denies_transaction_members():
+    import yaml
+
+    class CloudFormationLoader(yaml.SafeLoader):
+        pass
+
+    CloudFormationLoader.add_multi_constructor(
+        "!", lambda loader, tag_suffix, node: loader.construct_scalar(node)
+    )
+    policy_path = (
+        Path(__file__).parents[1]
+        / "infra"
+        / "monotonic-anchor"
+        / "publication-intent-publisher-read-policy.yaml"
+    )
+    template = yaml.load(
+        policy_path.read_text(encoding="utf-8"), Loader=CloudFormationLoader
+    )
+    statements = template["Resources"]["PublicationIntentPublisherReadPolicy"][
+        "Properties"
+    ]["PolicyDocument"]["Statement"]
+    by_sid = {statement["Sid"]: statement for statement in statements}
+
+    # Publisher code reads the anchor directly; it must not receive intent-table
+    # read access. Every protected table remains explicitly write-denied.
+    allow_statements = [s for s in statements if s["Effect"] == "Allow"]
+    assert {s["Sid"] for s in allow_statements} == {"PublisherConsistentReads"}
+    assert by_sid["PublisherConsistentReads"]["Action"] == ["dynamodb:GetItem"]
+    assert by_sid["PublisherConsistentReads"]["Resource"] == ["AnchorTableArn"]
+
+    assert by_sid["DenyPublisherProtectedTableWrites"]["Effect"] == "Deny"
+    assert by_sid["DenyPublisherProtectedTableWrites"]["Resource"] == [
+        "AnchorTableArn", "IntentTableArn"
+    ]
+    assert by_sid["DenyPublisherProtectedTableWrites"]["Action"] == [
+        "dynamodb:ConditionCheckItem",
         "dynamodb:PutItem",
         "dynamodb:UpdateItem",
         "dynamodb:DeleteItem",
         "dynamodb:BatchWriteItem",
+        "dynamodb:PartiQLDelete",
+        "dynamodb:PartiQLInsert",
+        "dynamodb:PartiQLUpdate",
+    ]
+    for sid, action in (
+        ("DenyPublisherBrokerRoleAssumption", "sts:AssumeRole"),
+        ("DenyPublisherBrokerRolePass", "iam:PassRole"),
     ):
-        assert action in deny_block
-    assert "AnchorTableArn" in deny_block
-    assert "IntentTableArn" in deny_block
+        assert by_sid[sid]["Effect"] == "Deny"
+        assert by_sid[sid]["Action"] == [action]
+        assert by_sid[sid]["Resource"] == ["BrokerRoleArn"]
+
+    role_path = (
+        Path(__file__).parents[1]
+        / "infra"
+        / "monotonic-anchor"
+        / "publication-intent-broker-role.yaml"
+    )
+    role = role_path.read_text(encoding="utf-8")
+    assert "BrokerWorkloadPrincipalArn" in role
+    assert "sts:ExternalId" in role
+    assert "BrokerRuntimePolicyArn" in role

@@ -255,15 +255,14 @@ def build_anchor(
     }
 
 
-def validate_advancement(
+def _validate_advancement_metadata(
     current: Any,
     proposed: Any,
     *,
     authority: str,
     store_id: str,
     candidate_checkpoint: Any,
-) -> dict[str, Any]:
-    """Validate monotonic fields and verify both checkpoint pins against history."""
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     old = validate_anchor(current, authority=authority, store_id=store_id)
     new = validate_anchor(proposed, authority=authority, store_id=store_id)
     if new["generation"] != old["generation"] + 1:
@@ -282,7 +281,9 @@ def validate_advancement(
     if new["floor_sequence"] > old["floor_sequence"] and (
         new["floor_created_at"] <= old["floor_created_at"]
     ):
-        raise AuditCheckpointRollbackError("advancing floor must have newer publication time")
+        raise AuditCheckpointRollbackError(
+            "advancing floor must have newer publication time"
+        )
 
     if new["candidate_sequence"] < old["candidate_sequence"]:
         raise AuditCheckpointRollbackError("candidate checkpoint sequence cannot regress")
@@ -307,8 +308,51 @@ def validate_advancement(
         raise AuditCheckpointIntegrityError(
             "proposed candidate envelope does not match pinned candidate metadata"
         )
-    # Verify both old and new candidates against the publisher's local audit
-    # authority. This prevents a metadata-only forward rebaseline/fork.
+    return old, new, candidate
+
+
+def validate_advancement_metadata(
+    current: Any,
+    proposed: Any,
+    *,
+    authority: str,
+    store_id: str,
+    candidate_checkpoint: Any,
+) -> dict[str, Any]:
+    """Validate monotonic metadata after an external trust store verifies both pins.
+
+    This function deliberately does not inspect a local audit file. Callers
+    must first authenticate the trusted floor independently and retrieve the
+    exact candidate object version bound by that floor.
+    """
+    _, new, _ = _validate_advancement_metadata(
+        current,
+        proposed,
+        authority=authority,
+        store_id=store_id,
+        candidate_checkpoint=candidate_checkpoint,
+    )
+    return new
+
+
+def validate_advancement(
+    current: Any,
+    proposed: Any,
+    *,
+    authority: str,
+    store_id: str,
+    candidate_checkpoint: Any,
+) -> dict[str, Any]:
+    """Validate monotonic fields and verify both checkpoint pins against history."""
+    old, new, candidate = _validate_advancement_metadata(
+        current,
+        proposed,
+        authority=authority,
+        store_id=store_id,
+        candidate_checkpoint=candidate_checkpoint,
+    )
+    # Verify both old and new candidates against the local audit authority.
+    # This prevents a metadata-only forward rebaseline/fork.
     checkpoint_integrity.verify_checkpoint(
         _anchor_floor_envelope(old), authority=authority, store_id=store_id
     )
