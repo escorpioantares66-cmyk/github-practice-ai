@@ -212,6 +212,11 @@ class Ed25519TransitionProofVerifier:
     def _verify_role(self, proof: Any, *, role: str) -> bool:
         if not isinstance(proof, dict) or set(proof) != _PROOF_FIELDS:
             raise TrustConfigurationError("transition proof envelope schema is invalid")
+        if (
+            proof["schema_version"] != 1
+            or isinstance(proof["schema_version"], bool)
+        ):
+            raise TrustConfigurationError("transition proof schema version is unsupported")
         claims = proof.get("claims")
         if not isinstance(claims, dict) or set(claims) != _CLAIM_FIELDS:
             raise TrustConfigurationError("transition proof claims schema is invalid")
