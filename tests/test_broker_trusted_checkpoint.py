@@ -6,7 +6,8 @@ import json
 
 import pytest
 
-from stage2_sdk_ai import external_monotonic_anchor, publication_intent_broker
+import stage2_sdk_ai.external_monotonic_anchor as external_monotonic_anchor
+import stage2_sdk_ai.publication_intent_broker as publication_intent_broker
 
 
 AUTHORITY = "sandbox"
@@ -59,10 +60,10 @@ def _scenario(*, candidate_created_at=1_020.0):
         candidate_head_hash="5" * 64,
         candidate_checkpoint_id="c" * 32,
     )
-    current = external_monotonic_anchor.build_anchor(
+    current = external_monotonic_anchor.external_monotonic_anchor.build_anchor(
         current_floor, authority=AUTHORITY, store_id=STORE_ID, generation=1
     )
-    proposed = build_anchor(
+    proposed = external_monotonic_anchor.build_anchor(
         proposed_floor, authority=AUTHORITY, store_id=STORE_ID, generation=2
     )
     candidate = {
@@ -131,7 +132,7 @@ class _FakeS3:
 
 
 def _validator(adapter, s3):
-    return publication_intent_broker.make_anchor_advancement_validator(
+    return publication_intent_broker.publication_intent_broker.make_anchor_advancement_validator(
         adapter,
         s3_client=s3,
         bucket="broker-trust-bucket",
@@ -163,7 +164,7 @@ def test_broker_rejects_s3_returning_a_different_candidate_version():
     current, floor, candidate, payload = _scenario()
     s3 = _FakeS3(floor, candidate, returned_version="attacker-version")
 
-    with pytest.raises(publication_intent_broker.BrokerRequestError):
+    with pytest.raises(publication_intent_broker.publication_intent_broker.BrokerRequestError):
         _validator(_FakeAdapter(current), s3)(payload)
 
 
@@ -172,7 +173,7 @@ def test_broker_rejects_candidate_content_that_does_not_match_anchor_pin():
     altered = dict(candidate, checkpoint_id="f" * 32)
     s3 = _FakeS3(floor, altered)
 
-    with pytest.raises(BrokerRequestError):
+    with pytest.raises(publication_intent_broker.BrokerRequestError):
         _validator(_FakeAdapter(current), s3)(payload)
 
 
@@ -181,7 +182,7 @@ def test_broker_rejects_trusted_floor_id_or_timestamp_substitution():
     altered = dict(floor, checkpoint_id="f" * 32)
     s3 = _FakeS3(altered, candidate)
 
-    with pytest.raises(BrokerRequestError):
+    with pytest.raises(publication_intent_broker.BrokerRequestError):
         _validator(_FakeAdapter(current), s3)(payload)
 
 
@@ -189,17 +190,17 @@ def test_broker_rejects_candidate_timestamp_beyond_clock_skew():
     current, floor, candidate, payload = _scenario(candidate_created_at=1_031.0)
     s3 = _FakeS3(floor, candidate)
 
-    with pytest.raises(BrokerRequestError):
+    with pytest.raises(publication_intent_broker.BrokerRequestError):
         _validator(_FakeAdapter(current), s3)(payload)
 
 
 def test_broker_rejects_future_trusted_floor_timestamp_beyond_clock_skew():
     current, floor, candidate, payload = _scenario(candidate_created_at=1_040.0)
     floor["created_at"] = 1_031.0
-    payload["proposed_anchor"] = build_anchor(
+    payload["proposed_anchor"] = external_monotonic_anchor.build_anchor(
         floor, authority=AUTHORITY, store_id=STORE_ID, generation=2
     )
     s3 = _FakeS3(floor, candidate)
 
-    with pytest.raises(BrokerRequestError, match="too far in the future"):
+    with pytest.raises(publication_intent_broker.BrokerRequestError, match="too far in the future"):
         _validator(_FakeAdapter(current), s3)(payload)
