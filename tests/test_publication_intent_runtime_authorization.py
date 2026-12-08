@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import socket
 import sys
+import threading
+import time
 import types
 
 import pytest
@@ -11,7 +13,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from stage2_sdk_ai import publication_intent_broker as broker
 from stage2_sdk_ai import publication_intent_security as security
-from stage2_sdk_ai.publication_intent_transactions import IntentConflict
+from stage2_sdk_ai.publication_intent_transactions import IntentConflict, IntentUnavailable
+from tests.test_broker_trusted_checkpoint import _FakeS3, _scenario
 from tests.test_publication_intent_broker import _pki
 from tests.test_publication_intent_security_contract import (
     _claims,
@@ -19,7 +22,11 @@ from tests.test_publication_intent_security_contract import (
     _public_key,
     _registry,
 )
-from tests.test_publication_intent_transactions import initial_anchor, make_adapter
+from tests.test_publication_intent_transactions import (
+    DeterministicDynamo,
+    initial_anchor,
+    make_adapter,
+)
 
 CERT = "c" * 64
 ANCHOR_JSON = initial_anchor()["anchor_json"]["S"]
@@ -116,20 +123,25 @@ def test_role_verifiers_reject_boolean_integer_claims(field):
             verify(proof)
 
 
-def _production_config(tmp_path, monkeypatch):
+def _production_config(
+    tmp_path, monkeypatch, *, keys=None, clients=None, store_id="s1"
+):
     pki = _pki(tmp_path)
-    publisher_key, custodian_key = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    publisher_key, custodian_key = keys or (
+        Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    )
     documents = {
         "publisher": _registry("publisher", "publisher-1", _public_key(publisher_key)),
         "custodian": _registry("custodian", "custodian-1", _public_key(custodian_key)),
         "scope": json.dumps({"schema_version": 1, "certificates": [{
             "sha256": pki["client_pin"],
-            "scopes": [{"authority": "sandbox", "store_id": "s1"}],
+            "scopes": [{"authority": "sandbox", "store_id": store_id}],
         }]}),
     }
     for name, document in documents.items():
         (tmp_path / f"{name}.json").write_text(document)
-    fake = types.SimpleNamespace(client=lambda service, region_name: object())
+    clients = clients or {"dynamodb": object(), "s3": object()}
+    fake = types.SimpleNamespace(client=lambda service, region_name: clients[service])
     monkeypatch.setitem(sys.modules, "boto3", fake)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -144,7 +156,7 @@ def _production_config(tmp_path, monkeypatch):
         "scope_registry_file": str(tmp_path / "scope.json"),
         "aws_region": "test-region", "anchor_table": "anchor", "intent_table": "intents",
         "checkpoint_bucket": "bucket", "checkpoint_key": "candidate.json",
-        "trusted_floor_key": "floor.json", "store_id": "s1",
+        "trusted_floor_key": "trusted-floor.json", "store_id": store_id,
         "max_future_skew_seconds": 0,
     }
 
@@ -176,3 +188,75 @@ def test_production_factory_fails_before_bind(tmp_path, monkeypatch):
         with pytest.raises((ValueError, RuntimeError)):
             security.create_production_broker_server_from_config(config=candidate)
     assert bound == []
+
+
+
+def test_production_server_commits_only_with_real_signatures(
+    tmp_path, monkeypatch
+):
+    """mTLS request -> scope check -> S3 validator -> adapter -> native verifiers."""
+    current, floor, candidate, payload = _scenario()
+    store_id = payload["store_id"]
+    dynamo = DeterministicDynamo()
+    anchor_key = ("anchor", (("store_id", store_id),))
+    dynamo.items[anchor_key] = {
+        "store_id": {"S": store_id},
+        "generation": {"N": "1"},
+        "anchor_json": {"S": payload["expected_anchor_json"]},
+    }
+    keys = (Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate())
+    config = _production_config(
+        tmp_path, monkeypatch, keys=keys, store_id=store_id,
+        clients={"dynamodb": dynamo, "s3": _FakeS3(floor, candidate)},
+    )
+    server = security.create_production_broker_server_from_config(config=config)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = broker.PublicationIntentBrokerClient(
+            f"https://localhost:{config['port']}",
+            ca_file=config["client_ca_file"],
+            client_cert_file=str(tmp_path / "client.pem"),
+            client_key_file=str(tmp_path / "client.key"),
+        )
+        reservation = client.open_intent(**payload)
+        claims = {
+            "action": "commit", "store_id": store_id,
+            "intent_id": payload["intent_id"], "expected_generation": 1,
+            "transition_version": reservation["transition_version"],
+            "fencing_token": reservation["fencing_token"],
+            "anchor_sha256": reservation["anchor_sha256"],
+            "proposed_anchor_sha256": reservation["proposed_anchor_sha256"],
+            "issued_at": int(time.time()), "nonce": "end-to-end-commit-1",
+        }
+        commit = {
+            "store_id": store_id, "intent_id": payload["intent_id"],
+            "expected_generation": 1,
+        }
+        forged = _proof(claims, keys[0], Ed25519PrivateKey.generate())
+        with pytest.raises(IntentUnavailable):
+            client.commit_intent(**commit, proof=forged)
+        assert dynamo.items[anchor_key]["generation"] == {"N": "1"}
+        assert len(dynamo.transactions) == 1
+
+        signed_proof = _proof(claims, *keys)
+        result = client.commit_intent(**commit, proof=signed_proof)
+        assert result["status"] == "COMMITTED"
+        assert dynamo.items[anchor_key]["generation"] == {"N": "2"}
+        transaction_count = len(dynamo.transactions)
+
+        replay = client.commit_intent(**commit, proof=signed_proof)
+        assert replay == result
+        assert len(dynamo.transactions) == transaction_count
+        assert dynamo.items[anchor_key]["generation"] == {"N": "2"}
+
+        with pytest.raises(IntentConflict):
+            client.commit_intent(
+                **{**commit, "expected_generation": 2}, proof=signed_proof
+            )
+        assert len(dynamo.transactions) == transaction_count
+        assert dynamo.items[anchor_key]["generation"] == {"N": "2"}
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
