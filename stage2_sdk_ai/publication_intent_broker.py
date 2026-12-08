@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import os
 import re
+import time
 import ssl
 import threading
 import urllib.error
@@ -22,7 +25,8 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 
-from .external_monotonic_anchor import validate_advancement
+from . import audit_checkpoint_integrity as checkpoint_integrity
+from .external_monotonic_anchor import validate_advancement, validate_floor_against_anchor
 from .publication_intent_transactions import IntentConflict, IntentUnavailable
 
 _MAX_BODY_BYTES = 1_048_576
@@ -94,17 +98,114 @@ def _validate_payload(path: str, payload: Any) -> dict[str, Any]:
     return payload
 
 
-def make_anchor_advancement_validator(adapter: Any) -> Callable[[dict[str, Any]], bool]:
-    """Create broker-side validation against the strongly consistent live anchor.
+def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise BrokerRequestError("trusted checkpoint contains duplicate JSON keys")
+        result[key] = value
+    return result
 
-    The broker workload must also have read-only access to the trusted audit
-    history required by validate_advancement. The publisher's local validation
-    result is never accepted as a substitute.
+
+def _read_trusted_s3_object(
+    client: Any, *, bucket: str, key: str, version_id: str | None = None
+) -> tuple[bytes, str | None]:
+    request = {"Bucket": bucket, "Key": key}
+    if version_id is not None:
+        request["VersionId"] = version_id
+    try:
+        response = client.get_object(**request)
+        body = response["Body"]
+        try:
+            raw = body.read(checkpoint_integrity.MAX_CHECKPOINT_BYTES + 1)
+        finally:
+            close = getattr(body, "close", None)
+            if callable(close):
+                close()
+    except Exception as exc:
+        raise IntentUnavailable("independent checkpoint storage is unavailable") from exc
+    if not isinstance(raw, bytes) or len(raw) > checkpoint_integrity.MAX_CHECKPOINT_BYTES:
+        raise BrokerRequestError("trusted checkpoint object is invalid or oversized")
+    return raw, response.get("VersionId")
+
+
+def make_anchor_advancement_validator(
+    adapter: Any,
+    *,
+    s3_client: Any | None = None,
+    bucket: str | None = None,
+    checkpoint_key: str | None = None,
+    trusted_floor_key: str | None = None,
+    store_id: str | None = None,
+    now: Callable[[], float] = time.time,
+    max_future_skew_seconds: float | None = None,
+) -> Callable[[dict[str, Any]], bool]:
+    """Build a broker validator backed by publisher-inaccessible S3 trust state.
+
+    Bucket and object keys are broker-owned settings. The trusted-floor object
+    binds the exact candidate VersionId and checkpoint identity; the broker
+    retrieves that version and compares every envelope field before allowing
+    an anchor advancement. The separately governed DynamoDB anchor remains
+    the monotonic record of the previously accepted state.
     """
+    bucket_name = (bucket or os.getenv("AGENT_AUDIT_CHECKPOINT_S3_BUCKET", "")).strip()
+    candidate_key = (
+        checkpoint_key
+        or os.getenv("AGENT_SANDBOX_AUDIT_CHECKPOINT_S3_KEY", "")
+    ).strip()
+    floor_key = (
+        trusted_floor_key
+        or os.getenv("AGENT_SANDBOX_AUDIT_CHECKPOINT_FLOOR_S3_KEY", "")
+    ).strip()
+    trusted_store_id = (
+        store_id or os.getenv("AGENT_SANDBOX_AUDIT_STORE_ID", "")
+    ).strip()
+    if max_future_skew_seconds is None:
+        raw_skew = os.getenv(
+            "AGENT_SANDBOX_AUDIT_CHECKPOINT_MAX_FUTURE_SKEW_SECONDS", ""
+        ).strip()
+        try:
+            max_future_skew_seconds = float(raw_skew)
+        except (TypeError, ValueError) as exc:
+            raise BrokerRequestError("broker checkpoint clock-skew policy is not configured") from exc
+    if (
+        not bucket_name
+        or not candidate_key
+        or not floor_key
+        or candidate_key == floor_key
+        or candidate_key.startswith("/")
+        or floor_key.startswith("/")
+        or not trusted_store_id
+    ):
+        raise BrokerRequestError("broker trusted checkpoint storage is not configured")
+    if (
+        isinstance(max_future_skew_seconds, bool)
+        or not isinstance(max_future_skew_seconds, (int, float))
+        or not math.isfinite(max_future_skew_seconds)
+        or max_future_skew_seconds < 0
+        or max_future_skew_seconds > 60
+    ):
+        raise BrokerRequestError("broker checkpoint clock skew must be between 0 and 60 seconds")
+    if not callable(now):
+        raise BrokerRequestError("broker checkpoint clock is invalid")
+    if s3_client is None:
+        try:
+            import boto3
+        except ImportError as exc:
+            raise IntentUnavailable("broker S3 checkpoint support requires boto3") from exc
+        region = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")
+        s3_client = boto3.client("s3", region_name=region)
 
     def validate(payload: dict[str, Any]) -> bool:
-        store_id = payload["store_id"]
-        item = adapter._read(adapter.anchor_table, adapter._anchor_key(store_id))
+        authority = payload["authority"]
+        requested_store_id = payload["store_id"]
+        if (
+            authority != checkpoint_integrity.SANDBOX_AUTHORITY
+            or requested_store_id != trusted_store_id
+        ):
+            raise BrokerRequestError("broker checkpoint authority or store is not authorized")
+
+        item = adapter._read(adapter.anchor_table, adapter._anchor_key(requested_store_id))
         if not item:
             return False
         expected_generation = str(payload["expected_generation"])
@@ -115,19 +216,86 @@ def make_anchor_advancement_validator(adapter: Any) -> Callable[[dict[str, Any]]
             or stored_json != expected_json
         ):
             return False
-        current = json.loads(stored_json)
-        checked = validate_advancement(
-            current,
-            payload["proposed_anchor"],
-            authority=payload["authority"],
-            store_id=store_id,
-            candidate_checkpoint=payload["candidate_checkpoint"],
+        try:
+            current = json.loads(stored_json)
+        except (TypeError, ValueError) as exc:
+            raise BrokerRequestError("stored monotonic anchor is invalid") from exc
+
+        floor_raw, _floor_version = _read_trusted_s3_object(
+            s3_client, bucket=bucket_name, key=floor_key
         )
+        try:
+            floor_value = json.loads(
+                floor_raw.decode("utf-8"),
+                object_pairs_hook=_reject_duplicate_json_keys,
+            )
+            floor = checkpoint_integrity.validate_trusted_checkpoint_floor(
+                floor_value,
+                authority=authority,
+                store_id=requested_store_id,
+            )
+            proposed = payload["proposed_anchor"]
+            validate_floor_against_anchor(
+                floor, proposed, authority=authority, store_id=requested_store_id
+            )
+        except BrokerRequestError:
+            raise
+        except Exception as exc:
+            raise BrokerRequestError("trusted floor does not match the proposed anchor") from exc
+
+        candidate_version_id = floor["candidate_version_id"]
+        candidate_raw, actual_version_id = _read_trusted_s3_object(
+            s3_client,
+            bucket=bucket_name,
+            key=candidate_key,
+            version_id=candidate_version_id,
+        )
+        if actual_version_id != candidate_version_id:
+            raise BrokerRequestError("S3 returned a candidate version different from the trusted pin")
+        try:
+            candidate = checkpoint_integrity.parse_checkpoint(
+                candidate_raw, authority=authority, store_id=requested_store_id
+            )
+            requested_candidate = checkpoint_integrity.validate_checkpoint_envelope(
+                payload["candidate_checkpoint"],
+                authority=authority,
+                store_id=requested_store_id,
+            )
+        except Exception as exc:
+            raise BrokerRequestError("candidate checkpoint envelope is invalid") from exc
+        if candidate != requested_candidate:
+            raise BrokerRequestError("publisher candidate differs from the pinned S3 object")
+
+        try:
+            current_time = now()
+        except Exception as exc:
+            raise IntentUnavailable("broker clock is unavailable") from exc
+        if (
+            isinstance(current_time, bool)
+            or not isinstance(current_time, (int, float))
+            or not math.isfinite(current_time)
+            or current_time <= 0
+        ):
+            raise IntentUnavailable("broker clock returned an invalid timestamp")
+        latest_allowed = current_time + max_future_skew_seconds
+        if floor["created_at"] > latest_allowed or candidate["created_at"] > latest_allowed:
+            raise BrokerRequestError("trusted checkpoint timestamp is too far in the future")
+
+        try:
+            checked = validate_advancement(
+                current,
+                proposed,
+                authority=authority,
+                store_id=requested_store_id,
+                candidate_checkpoint=candidate,
+                verify_history=False,
+            )
+        except Exception as exc:
+            raise BrokerRequestError("monotonic checkpoint advancement was rejected") from exc
         return json.dumps(
             checked, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
         ) == json.dumps(
-            payload["proposed_anchor"], sort_keys=True, separators=(",", ":"),
-            ensure_ascii=False, allow_nan=False,
+            proposed, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
         )
 
     return validate
