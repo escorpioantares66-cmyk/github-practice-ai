@@ -281,3 +281,49 @@ def test_production_factory_rejects_missing_trust_or_scope_configuration_before_
         module.create_production_broker_server_from_config(
             config={},
         )
+
+@pytest.mark.parametrize("schema_version", [1.0, True, "1", 2])
+def test_every_schema_boundary_requires_exact_integer_one(schema_version):
+    module = _security_module()
+    publisher_key = Ed25519PrivateKey.generate()
+    custodian_key = Ed25519PrivateKey.generate()
+    publisher_public = _public_key(publisher_key)
+    custodian_public = _public_key(custodian_key)
+
+    registry = json.loads(_registry("publisher", "publisher-1", publisher_public))
+    registry["schema_version"] = schema_version
+    with pytest.raises((ValueError, RuntimeError)):
+        module.TrustRegistry.from_json(
+            json.dumps(registry), expected_role="publisher"
+        )
+
+    scope_registry = {
+        "schema_version": schema_version,
+        "certificates": [{
+            "sha256": hashlib.sha256(b"client certificate DER").hexdigest(),
+            "scopes": [{"authority": "sandbox", "store_id": "store-1"}],
+        }],
+    }
+    with pytest.raises((ValueError, RuntimeError)):
+        module.CertificateScopeRegistry.from_json(json.dumps(scope_registry))
+
+    publisher = module.TrustRegistry.from_json(
+        _registry("publisher", "publisher-1", publisher_public),
+        expected_role="publisher",
+    )
+    custodian = module.TrustRegistry.from_json(
+        _registry("custodian", "custodian-1", custodian_public),
+        expected_role="custodian",
+    )
+    verifier = _verifier(publisher, custodian)
+    proof = _proof(_claims(), publisher_key, custodian_key)
+    proof["schema_version"] = schema_version
+
+    for verify in (
+        verifier.verify,
+        verifier.verify_publisher,
+        verifier.verify_custodian,
+    ):
+        with pytest.raises((ValueError, RuntimeError)):
+            verify(proof)
+
