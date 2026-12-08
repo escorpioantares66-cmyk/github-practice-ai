@@ -176,10 +176,12 @@ def test_native_verifier_rejects_invalid_or_cross_role_proofs(mutation):
             expected_role="custodian",
         )
     elif mutation == "wrong_role_registry":
-        publisher = module.TrustRegistry.from_json(
-            _registry("custodian", "publisher-1", _public_key(publisher_key)),
-            expected_role="publisher",
-        )
+        with pytest.raises((ValueError, RuntimeError)):
+            module.TrustRegistry.from_json(
+                _registry("custodian", "publisher-1", _public_key(publisher_key)),
+                expected_role="publisher",
+            )
+        return
     elif mutation == "shared_key_material":
         custodian = module.TrustRegistry.from_json(
             _registry("custodian", "custodian-1", _public_key(publisher_key)),
