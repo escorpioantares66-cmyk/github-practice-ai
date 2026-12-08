@@ -421,7 +421,8 @@ def verify_checkpoint_with_policy(
     The caller must load trusted_floor from storage independent of the
     application-writable checkpoint. No floor or checkpoint is created,
     advanced, repaired, or persisted here. All policy limits are explicit
-    inputs; this function deliberately chooses no production defaults.
+    inputs. Future clock skew defaults to zero (strict rejection) and is capped
+    at 60 seconds when explicitly allowed by a trusted caller.
     """
     _validate_identity(authority, store_id)
     if checkpoint is None or trusted_floor is None:
