@@ -189,9 +189,11 @@ class IntentTransactionAdapter:
         self, *, store_id: str, intent_id: str, expected_generation: int,
         expected_anchor_json: str,
         proposed_anchor: dict[str, Any],
+        authority: str,
     ) -> dict[str, Any]:
         store_id = _valid_id(store_id, "store ID")
         intent_id = _valid_id(intent_id, "intent ID")
+        authority = _valid_id(authority, "authority")
         if intent_id == _CURRENT or isinstance(expected_generation, bool) or not isinstance(expected_generation, int) or expected_generation < 1:  # noqa: E501
             raise IntentUnavailable("invalid intent or expected generation")
         if not isinstance(expected_anchor_json, str) or not isinstance(proposed_anchor, dict) or proposed_anchor.get("generation") != expected_generation + 1:  # noqa: E501
@@ -206,7 +208,8 @@ class IntentTransactionAdapter:
         existing = self._read(self.intent_table, self._intent_key(store_id, intent_id))
         if existing is not None:
             same_request = (
-                existing.get("expected_generation", {}).get("N") == str(expected_generation)
+                existing.get("authority", {}).get("S") == authority
+                and existing.get("expected_generation", {}).get("N") == str(expected_generation)
                 and existing.get("expected_anchor_json", {}).get("S") == expected_anchor_json
                 and existing.get("proposed_anchor_json", {}).get("S") == proposed_anchor_json
             )
@@ -243,6 +246,7 @@ class IntentTransactionAdapter:
         item = {
             **self._intent_key(store_id, intent_id),
             "status": {"S": "OPEN"},
+            "authority": {"S": authority},
             "expected_generation": {"N": str(expected_generation)},
             "expected_anchor_json": {"S": expected_anchor_json},
             "proposed_anchor_json": {"S": proposed_anchor_json},
@@ -296,6 +300,7 @@ class IntentTransactionAdapter:
             current_pointer = self._read(self.intent_table, pointer_key)
             if (
                 recovered and recovered.get("expected_anchor_json") == item["expected_anchor_json"]
+                and recovered.get("authority") == item["authority"]
                 and recovered.get("proposed_anchor_json") == item["proposed_anchor_json"]
                 and recovered.get("status", {}).get("S") == "OPEN"
                 and current_pointer
@@ -325,6 +330,14 @@ class IntentTransactionAdapter:
             "anchor_sha256": hashlib.sha256(expected_anchor_json.encode()).hexdigest(),
             "proposed_anchor_sha256": hashlib.sha256(item["proposed_anchor_json"]["S"].encode()).hexdigest(),  # noqa: E501
         }
+
+    def read_intent_authority(self, *, store_id: str, intent_id: str) -> str | None:
+        """Return the authority persisted at open time, or None if there is none."""
+        store_id = _valid_id(store_id, "store ID")
+        intent_id = _valid_id(intent_id, "intent ID")
+        item = self._read(self.intent_table, self._intent_key(store_id, intent_id))
+        value = (item or {}).get("authority", {}).get("S")
+        return value if isinstance(value, str) and value else None
 
     def _get_intent(self, store_id: str, intent_id: str) -> dict[str, Any]:
         intent = self._read(self.intent_table, self._intent_key(store_id, intent_id))

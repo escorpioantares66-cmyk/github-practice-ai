@@ -279,6 +279,5 @@ def test_production_factory_rejects_missing_trust_or_scope_configuration_before_
     module = _security_module()
     with pytest.raises((ValueError, RuntimeError)):
         module.create_production_broker_server_from_config(
-            adapter=object(),
             config={},
         )

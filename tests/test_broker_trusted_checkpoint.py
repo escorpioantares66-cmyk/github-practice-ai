@@ -14,6 +14,7 @@ from stage2_sdk_ai import (
 from stage2_sdk_ai import (
     publication_intent_broker as broker,
 )
+from stage2_sdk_ai.publication_intent_security import CertificateScopeRegistry
 
 AUTHORITY = "sandbox"
 STORE_ID = "broker-store-test"
@@ -142,6 +143,11 @@ class _FakeS3:
         }
 
 
+def _authz():
+    registry = CertificateScopeRegistry({"c" * 64: frozenset({(AUTHORITY, STORE_ID)})})
+    return {"scope_registry": registry, "client_cert_sha256": "c" * 64}
+
+
 def _validator(adapter, s3):
     return broker.make_anchor_advancement_validator(
         adapter,
@@ -164,6 +170,7 @@ def _assert_rejected_without_reservation(current, payload, s3):
             "/v1/intents/open",
             payload,
             open_intent_validator=validator,
+            **_authz(),
         )
     assert adapter.calls == []
 
@@ -216,6 +223,7 @@ def test_broker_fails_closed_when_trusted_s3_storage_is_unavailable():
             "/v1/intents/open",
             payload,
             open_intent_validator=validator,
+            **_authz(),
         )
     assert adapter.calls == []
 

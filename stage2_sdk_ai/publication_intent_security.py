@@ -9,6 +9,7 @@ import base64
 import binascii
 import json
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -69,6 +70,31 @@ def _decode_b64url(value: Any, *, expected_length: int) -> bytes:
 
 def _b64url(value: bytes) -> str:
     return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
+
+
+def _check_claim_types(claims: dict[str, Any]) -> None:
+    if (
+        not isinstance(claims["action"], str)
+        or claims["action"] not in {"commit", "fence", "abandon"}
+    ):
+        raise TrustConfigurationError("transition action is invalid")
+    for field in ("store_id", "intent_id", "nonce"):
+        if not isinstance(claims[field], str) or not _ID.fullmatch(claims[field]):
+            raise TrustConfigurationError(f"invalid {field} claim")
+    for field in (
+        "expected_generation", "transition_version", "fencing_token", "issued_at"
+    ):
+        if (
+            isinstance(claims[field], bool)
+            or not isinstance(claims[field], int)
+            or claims[field] < 0
+        ):
+            raise TrustConfigurationError(f"invalid integer claim: {field}")
+    if claims["expected_generation"] < 1 or claims["transition_version"] < 1:
+        raise TrustConfigurationError("generation and transition version must be positive")
+    for field in ("anchor_sha256", "proposed_anchor_sha256"):
+        if not isinstance(claims[field], str) or not _SHA256.fullmatch(claims[field]):
+            raise TrustConfigurationError(f"invalid digest claim: {field}")
 
 
 @dataclass(frozen=True)
@@ -220,6 +246,7 @@ class Ed25519TransitionProofVerifier:
         claims = proof.get("claims")
         if not isinstance(claims, dict) or set(claims) != _CLAIM_FIELDS:
             raise TrustConfigurationError("transition proof claims schema is invalid")
+        _check_claim_types(claims)
         claims_bytes = _canonical(claims)
         if role == "publisher":
             self._verify_envelope(
@@ -256,28 +283,7 @@ class Ed25519TransitionProofVerifier:
         ):
             raise TrustConfigurationError("transition proof claims schema is invalid")
         claims = proof["claims"]
-        if (
-            not isinstance(claims["action"], str)
-            or claims["action"] not in {"commit", "fence", "abandon"}
-        ):
-            raise TrustConfigurationError("transition action is invalid")
-        for field in ("store_id", "intent_id", "nonce"):
-            if not isinstance(claims[field], str) or not _ID.fullmatch(claims[field]):
-                raise TrustConfigurationError(f"invalid {field} claim")
-        for field in (
-            "expected_generation", "transition_version", "fencing_token", "issued_at"
-        ):
-            if (
-                isinstance(claims[field], bool)
-                or not isinstance(claims[field], int)
-                or claims[field] < 0
-            ):
-                raise TrustConfigurationError(f"invalid integer claim: {field}")
-        if claims["expected_generation"] < 1 or claims["transition_version"] < 1:
-            raise TrustConfigurationError("generation and transition version must be positive")
-        for field in ("anchor_sha256", "proposed_anchor_sha256"):
-            if not isinstance(claims[field], str) or not _SHA256.fullmatch(claims[field]):
-                raise TrustConfigurationError(f"invalid digest claim: {field}")
+        _check_claim_types(claims)
         if expected_claims is not None:
             if not isinstance(expected_claims, dict) or any(
                 claims.get(key) != value for key, value in expected_claims.items()
@@ -322,10 +328,166 @@ def load_transition_trust_registries(
     return publisher, custodian
 
 
+@dataclass(frozen=True)
+class CertificateScopeRegistry:
+    """Client certificate SHA-256 fingerprint to explicit (authority, store_id) pairs."""
+
+    scopes: dict[str, frozenset[tuple[str, str]]]
+
+    @property
+    def fingerprints(self) -> frozenset[str]:
+        return frozenset(self.scopes)
+
+    @classmethod
+    def from_json(cls, document: str | bytes) -> CertificateScopeRegistry:
+        try:
+            parsed = json.loads(document, object_pairs_hook=_unique_object)
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError) as exc:
+            raise TrustConfigurationError("scope registry is not valid strict JSON") from exc
+        if (
+            not isinstance(parsed, dict)
+            or set(parsed) != {"schema_version", "certificates"}
+            or parsed["schema_version"] != 1
+            or isinstance(parsed["schema_version"], bool)
+            or not isinstance(parsed["certificates"], list)
+            or not parsed["certificates"]
+        ):
+            raise TrustConfigurationError("scope registry schema is invalid")
+        result: dict[str, frozenset[tuple[str, str]]] = {}
+        for entry in parsed["certificates"]:
+            if (
+                not isinstance(entry, dict)
+                or set(entry) != {"sha256", "scopes"}
+                or not isinstance(entry["sha256"], str)
+                or not isinstance(entry["scopes"], list)
+                or not entry["scopes"]
+            ):
+                raise TrustConfigurationError("scope registry certificate entry is invalid")
+            fingerprint = entry["sha256"].replace(":", "").lower()
+            if not _SHA256.fullmatch(fingerprint) or fingerprint in result:
+                raise TrustConfigurationError("invalid or duplicate certificate fingerprint")
+            pairs: set[tuple[str, str]] = set()
+            for scope in entry["scopes"]:
+                if (
+                    not isinstance(scope, dict)
+                    or set(scope) != {"authority", "store_id"}
+                    or not all(
+                        isinstance(value, str) and _ID.fullmatch(value)
+                        for value in scope.values()
+                    )
+                ):
+                    raise TrustConfigurationError("certificate scope is invalid")
+                pair = (scope["authority"], scope["store_id"])
+                if pair in pairs:
+                    raise TrustConfigurationError("duplicate certificate scope")
+                pairs.add(pair)
+            result[fingerprint] = frozenset(pairs)
+        return cls(result)
+
+    @classmethod
+    def from_file(cls, path: str | Path) -> CertificateScopeRegistry:
+        try:
+            document = Path(path).read_bytes()
+        except (OSError, TypeError) as exc:
+            raise TrustConfigurationError("scope registry cannot be read") from exc
+        return cls.from_json(document)
+
+    def authorize(self, *, cert_sha256: str, authority: str, store_id: str) -> bool:
+        if (authority, store_id) not in self.scopes.get(cert_sha256, frozenset()):
+            raise PermissionError("certificate is not authorized for this scope")
+        return True
+
+
+_STRING_SETTINGS = frozenset({
+    "host", "server_cert_file", "server_key_file", "client_ca_file",
+    "publisher_registry_file", "custodian_registry_file", "scope_registry_file",
+    "aws_region", "anchor_table", "intent_table", "checkpoint_bucket",
+    "checkpoint_key", "trusted_floor_key", "store_id",
+})
+_PRODUCTION_SETTINGS = _STRING_SETTINGS | {"port", "max_future_skew_seconds"}
+
+
+def create_production_broker_server_from_config(*, config: dict[str, Any]) -> Any:
+    """The single production composition path; returns a bound, not yet serving, server.
+
+    Takes settings only: verifiers, AWS clients, adapter and validator are all
+    constructed here. Any missing or malformed setting fails before binding.
+    """
+    if not isinstance(config, dict) or set(config) != _PRODUCTION_SETTINGS:
+        raise TrustConfigurationError("production broker settings are missing or unknown")
+    for name in _STRING_SETTINGS:
+        value = config[name]
+        if not isinstance(value, str) or not value or value != value.strip():
+            raise TrustConfigurationError(f"invalid production setting: {name}")
+    port = config["port"]
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise TrustConfigurationError("invalid production setting: port")
+    skew = config["max_future_skew_seconds"]
+    if isinstance(skew, bool) or not isinstance(skew, (int, float)):
+        raise TrustConfigurationError("invalid production setting: max_future_skew_seconds")
+
+    publisher, custodian = load_transition_trust_registries(
+        publisher_path=config["publisher_registry_file"],
+        custodian_path=config["custodian_registry_file"],
+    )
+    scope_registry = CertificateScopeRegistry.from_file(config["scope_registry_file"])
+    verifier = Ed25519TransitionProofVerifier(
+        publisher_registry=publisher,
+        custodian_registry=custodian,
+        clock=lambda: int(time.time()),
+    )
+
+    # Imported here because the broker module imports this one.
+    from .publication_intent_broker import (
+        create_broker_server,
+        make_anchor_advancement_validator,
+    )
+    from .publication_intent_transactions import IntentTransactionAdapter
+
+    try:
+        import boto3
+
+        dynamodb = boto3.client("dynamodb", region_name=config["aws_region"])
+        s3 = boto3.client("s3", region_name=config["aws_region"])
+    except Exception as exc:
+        raise TrustConfigurationError("broker AWS clients cannot be created") from exc
+    adapter = IntentTransactionAdapter(
+        dynamodb,
+        anchor_table=config["anchor_table"],
+        intent_table=config["intent_table"],
+        proof_verifier=verifier.verify_publisher,
+        custodian_verifier=verifier.verify_custodian,
+    )
+    validator = make_anchor_advancement_validator(
+        adapter,
+        s3_client=s3,
+        bucket=config["checkpoint_bucket"],
+        checkpoint_key=config["checkpoint_key"],
+        trusted_floor_key=config["trusted_floor_key"],
+        store_id=config["store_id"],
+        max_future_skew_seconds=skew,
+    )
+    try:
+        return create_broker_server(
+            adapter,
+            host=config["host"],
+            port=port,
+            server_cert_file=config["server_cert_file"],
+            server_key_file=config["server_key_file"],
+            client_ca_file=config["client_ca_file"],
+            scope_registry=scope_registry,
+            open_intent_validator=validator,
+        )
+    except OSError as exc:
+        raise TrustConfigurationError("broker TLS identity or listener is unavailable") from exc
+
+
 __all__ = [
+    "CertificateScopeRegistry",
     "Ed25519TransitionProofVerifier",
     "TrustConfigurationError",
     "TrustRegistry",
     "TrustedEd25519Key",
+    "create_production_broker_server_from_config",
     "load_transition_trust_registries",
 ]

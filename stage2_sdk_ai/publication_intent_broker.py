@@ -30,6 +30,7 @@ from .external_monotonic_anchor import (
     validate_advancement_metadata,
     validate_floor_against_anchor,
 )
+from .publication_intent_security import CertificateScopeRegistry
 from .publication_intent_transactions import IntentConflict, IntentUnavailable
 
 _MAX_BODY_BYTES = 1_048_576
@@ -312,6 +313,8 @@ def dispatch_broker_request(
     path: str,
     payload: Any,
     *,
+    scope_registry: CertificateScopeRegistry,
+    client_cert_sha256: str,
     open_intent_validator: Callable[[dict[str, Any]], bool] | None = None,
 ) -> dict[str, Any]:
     """Dispatch a schema-checked lifecycle operation; never accepts raw writes.
@@ -320,6 +323,22 @@ def dispatch_broker_request(
     validator. Publisher-side validation is not trusted as authorization.
     """
     data = _validate_payload(path, payload)
+    if not isinstance(scope_registry, CertificateScopeRegistry):
+        raise PermissionError("certificate scope registry is required")
+    # Authorize before validation or any mutation. For transitions the authority
+    # comes only from the durable intent record, never from the request or proof.
+    if path.endswith("/open"):
+        authority = data["authority"]
+    else:
+        reader = getattr(adapter, "read_intent_authority", None)
+        if not callable(reader):
+            raise IntentUnavailable("stored intent scope is unavailable")
+        authority = reader(store_id=data["store_id"], intent_id=data["intent_id"])
+        if authority is None:
+            raise PermissionError("intent has no stored authority scope")
+    scope_registry.authorize(
+        cert_sha256=client_cert_sha256, authority=authority, store_id=data["store_id"]
+    )
     if path.endswith("/open"):
         if not callable(open_intent_validator):
             raise BrokerRequestError("independent open-intent validator is required")
@@ -334,7 +353,7 @@ def dispatch_broker_request(
             key: data[key]
             for key in (
                 "store_id", "intent_id", "expected_generation",
-                "expected_anchor_json", "proposed_anchor",
+                "expected_anchor_json", "proposed_anchor", "authority",
             )
         }
     method = getattr(adapter, _ROUTES[path], None)
@@ -442,12 +461,12 @@ def create_broker_server(
     server_cert_file: str,
     server_key_file: str,
     client_ca_file: str,
-    allowed_client_cert_sha256: set[str],
+    scope_registry: CertificateScopeRegistry,
     open_intent_validator: Callable[[dict[str, Any]], bool],
     connection_timeout_seconds: float = _SOCKET_TIMEOUT_SECONDS,
     max_connections: int = _MAX_CONNECTIONS,
 ) -> ThreadingHTTPServer:
-    """Create an mTLS-only server with a pinned client-certificate allow-list."""
+    """Create an mTLS-only server with per-certificate authority/store scopes."""
     if not callable(open_intent_validator):
         raise BrokerRequestError("independent open-intent validator is required")
     if (isinstance(connection_timeout_seconds, bool)
@@ -460,11 +479,8 @@ def create_broker_server(
         or max_connections < 1
     ):
         raise BrokerRequestError("maximum connections must be a positive integer")
-    fingerprints = {
-        value.replace(":", "").lower() for value in allowed_client_cert_sha256
-    }
-    if not fingerprints or any(not re.fullmatch(r"[0-9a-f]{64}", item) for item in fingerprints):
-        raise BrokerRequestError("at least one valid SHA-256 client certificate pin is required")
+    if not isinstance(scope_registry, CertificateScopeRegistry):
+        raise BrokerRequestError("certificate scope registry is required")
     ssl_context = create_server_ssl_context(
         server_cert_file=server_cert_file,
         server_key_file=server_key_file,
@@ -532,7 +548,7 @@ def create_broker_server(
 
         def do_POST(self) -> None:  # noqa: N802
             peer = self.connection.getpeercert(binary_form=True)
-            if not peer or hashlib.sha256(peer).hexdigest() not in fingerprints:
+            if not peer or hashlib.sha256(peer).hexdigest() not in scope_registry.fingerprints:
                 self._respond(403, {"error": "client certificate not authorized"})
                 return
             if self.path not in _ROUTES:
@@ -549,8 +565,13 @@ def create_broker_server(
                 payload = json.loads(self.rfile.read(int(raw_length)))
                 result = dispatch_broker_request(
                     adapter, self.path, payload,
+                    scope_registry=scope_registry,
+                    client_cert_sha256=hashlib.sha256(peer).hexdigest(),
                     open_intent_validator=open_intent_validator,
                 )
+            except PermissionError:
+                self._respond(403, {"error": "client certificate not authorized"})
+                return
             except BrokerRequestError:
                 self._respond(400, {"error": "invalid lifecycle request"})
                 return

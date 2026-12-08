@@ -101,6 +101,10 @@ There must be one documented production composition path. It must construct, rat
 4. the DynamoDB transaction adapter wired to those verifiers;
 5. the broker server with the mandatory certificate-scope registry.
 
+The composition path is `create_production_broker_server_from_config(config=...)`. It takes settings only (no adapter, client or callback) and returns a bound server; the caller runs `serve_forever()`. The caller must load the dictionary from broker-owned configuration. Exactly these keys are required: `host`, `port`, `server_cert_file`, `server_key_file`, `client_ca_file`, `publisher_registry_file`, `custodian_registry_file`, `scope_registry_file`, `aws_region`, `anchor_table`, `intent_table`, `checkpoint_bucket`, `checkpoint_key`, `trusted_floor_key`, `store_id`, `max_future_skew_seconds`.
+
+The scope registry file has this exact shape: `{"schema_version": 1, "certificates": [{"sha256": "<64 hex>", "scopes": [{"authority": "...", "store_id": "..."}]}]}`. Intent records without a stored authority are refused.
+
 Startup must fail before binding/listening if any registry, key, dependency, S3/DynamoDB client, table name, trust-store setting, TLS identity, client CA, or scope configuration is absent or malformed. There is no test callback, permissive validator, or environment-free fallback in the production factory. Test-only construction may remain available but must be clearly separate from the production entry point.
 
 ## 6. Certificate-to-scope authorization (P2-4)

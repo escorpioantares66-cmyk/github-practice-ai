@@ -21,12 +21,24 @@ from stage2_sdk_ai.publication_intent_broker import (
     dispatch_broker_request,
     make_anchor_advancement_validator,
 )
+from stage2_sdk_ai.publication_intent_security import CertificateScopeRegistry
 from stage2_sdk_ai.publication_intent_transactions import IntentConflict, IntentUnavailable
+
+
+def _scopes(fingerprint="c" * 64):
+    pairs = frozenset({("sandbox", "store-1"), ("sandbox", "s1")})
+    return CertificateScopeRegistry({fingerprint: pairs})
+
+
+_AUTHZ = {"scope_registry": _scopes(), "client_cert_sha256": "c" * 64}
 
 
 class FakeAdapter:
     def __init__(self):
         self.calls = []
+
+    def read_intent_authority(self, **kwargs):
+        return "sandbox"
 
     def open_intent(self, **kwargs):
         self.calls.append(("open_intent", kwargs))
@@ -139,7 +151,7 @@ def test_broker_dispatch_exposes_only_fixed_lifecycle_operations():
         "candidate_checkpoint": {"sequence": 5},
     }
     result = dispatch_broker_request(
-        adapter, "/v1/intents/open", payload, open_intent_validator=lambda _: True
+        adapter, "/v1/intents/open", payload, open_intent_validator=lambda _: True, **_AUTHZ
     )
     assert result == {"status": "OPEN", "intent_id": "intent-1"}
     assert adapter.calls == [(
@@ -150,6 +162,7 @@ def test_broker_dispatch_exposes_only_fixed_lifecycle_operations():
             "expected_generation": 4,
             "expected_anchor_json": '{"generation":4}',
             "proposed_anchor": {"generation": 5},
+            "authority": "sandbox",
         },
     )]
 
@@ -157,6 +170,7 @@ def test_broker_dispatch_exposes_only_fixed_lifecycle_operations():
         dispatch_broker_request(
             adapter, "/v1/transact",
             {"TransactItems": [{"Put": {"TableName": "attacker-table"}}]},
+            **_AUTHZ,
         )
 
 
@@ -197,7 +211,7 @@ def test_broker_open_validation_uses_live_anchor_before_reservation():
     )
     with pytest.raises(BrokerRequestError):
         dispatch_broker_request(
-            adapter, "/v1/intents/open", payload, open_intent_validator=validator
+            adapter, "/v1/intents/open", payload, open_intent_validator=validator, **_AUTHZ
         )
     assert adapter.calls == []
 
@@ -224,7 +238,7 @@ def test_broker_dispatches_only_the_three_proof_gated_transitions():
         ),
     ]
     for path, payload, status in cases:
-        assert dispatch_broker_request(adapter, path, payload)["status"] == status
+        assert dispatch_broker_request(adapter, path, payload, **_AUTHZ)["status"] == status
     assert [call[0] for call in adapter.calls] == [
         "commit_intent", "fence_intent", "abandon_intent"
     ]
@@ -253,12 +267,12 @@ def test_broker_rejects_extra_fields_and_invalid_generation():
         "table_name": "attacker-controlled",
     }
     with pytest.raises(BrokerRequestError):
-        dispatch_broker_request(adapter, "/v1/intents/open", payload)
+        dispatch_broker_request(adapter, "/v1/intents/open", payload, **_AUTHZ)
     payload.pop("table_name")
     payload["expected_generation"] = True
     with pytest.raises(BrokerRequestError):
         dispatch_broker_request(
-            adapter, "/v1/intents/open", payload, open_intent_validator=lambda _: True
+            adapter, "/v1/intents/open", payload, open_intent_validator=lambda _: True, **_AUTHZ
         )
     assert adapter.calls == []
 
@@ -284,7 +298,7 @@ def test_mtls_broker_accepts_pinned_client_and_rejects_other_valid_client(tmp_pa
         server_cert_file=str(pki["server_cert"]),
         server_key_file=str(pki["server_key"]),
         client_ca_file=str(pki["ca"]),
-        allowed_client_cert_sha256={pki["client_pin"]},
+        scope_registry=_scopes(pki["client_pin"]),
         open_intent_validator=lambda _: True,
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -340,7 +354,7 @@ def test_broker_server_requires_client_cert_and_tls_12(tmp_path):
         server_cert_file=str(pki["server_cert"]),
         server_key_file=str(pki["server_key"]),
         client_ca_file=str(pki["ca"]),
-        allowed_client_cert_sha256={pki["client_pin"]},
+        scope_registry=_scopes(pki["client_pin"]),
         open_intent_validator=lambda _: True,
     )
     try:
@@ -370,6 +384,7 @@ def test_broker_conflict_is_not_translated_to_success():
                 "candidate_checkpoint": {"sequence": 5},
             },
             open_intent_validator=lambda _: True,
+            **_AUTHZ,
         )
 
 
@@ -383,7 +398,7 @@ def test_silent_tls_handshake_does_not_block_valid_client(tmp_path):
         server_cert_file=str(pki["server_cert"]),
         server_key_file=str(pki["server_key"]),
         client_ca_file=str(pki["ca"]),
-        allowed_client_cert_sha256={pki["client_pin"]},
+        scope_registry=_scopes(pki["client_pin"]),
         open_intent_validator=lambda _: True,
         connection_timeout_seconds=0.4,
         max_connections=4,
@@ -429,7 +444,7 @@ def test_broker_rejects_connections_above_configured_cap(tmp_path):
         server_cert_file=str(pki["server_cert"]),
         server_key_file=str(pki["server_key"]),
         client_ca_file=str(pki["ca"]),
-        allowed_client_cert_sha256={pki["client_pin"]},
+        scope_registry=_scopes(pki["client_pin"]),
         open_intent_validator=lambda _: True,
         connection_timeout_seconds=1.0,
         max_connections=1,

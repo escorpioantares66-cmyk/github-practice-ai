@@ -11,11 +11,16 @@ from pathlib import Path
 import pytest
 
 from stage2_sdk_ai.publication_intent_broker import dispatch_broker_request
+from stage2_sdk_ai.publication_intent_security import CertificateScopeRegistry
 from stage2_sdk_ai.publication_intent_transactions import (
     IntentConflict,
     IntentTransactionAdapter,
     IntentUnavailable,
 )
+
+
+def _scopes():
+    return CertificateScopeRegistry({"c" * 64: frozenset({("sandbox", "s1")})})
 
 
 class DeterministicDynamo:
@@ -152,7 +157,7 @@ def initial_anchor():
 def test_open_intent_atomically_reserves_current_intent():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    item = adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
+    item = adapter.open_intent(authority="sandbox", store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     assert item["status"] == "OPEN"
     assert len(client.transactions) == 1 and len(client.transactions[0]) == 3
 
@@ -160,7 +165,7 @@ def test_open_intent_atomically_reserves_current_intent():
 def test_commit_atomically_updates_anchor_and_intent_state():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
+    adapter.open_intent(authority="sandbox", store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     result = adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))  # noqa: E501
     assert result["status"] == "COMMITTED"
     assert client.items[("anchor", (("store_id", "s1"),))]["generation"]["N"] == "5"
@@ -170,7 +175,7 @@ def test_commit_atomically_updates_anchor_and_intent_state():
 def test_commit_vs_fence_race_has_one_winner():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
+    adapter.open_intent(authority="sandbox", store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     commit_proof = proof_for(client, "i1", "commit")
     fence_proof = proof_for(client, "i1", "fence")
     barrier = threading.Barrier(2)
@@ -194,11 +199,11 @@ def test_commit_vs_fence_race_has_one_winner():
 def test_delayed_commit_is_fenced_after_abandon_and_new_intent():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="old", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
+    adapter.open_intent(authority="sandbox", store_id="s1", intent_id="old", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     proof = proof_for(client, "old", "fence", proof_id="fence-old")
     adapter.fence_intent(store_id="s1", intent_id="old", proof=proof)
     adapter.abandon_intent(store_id="s1", intent_id="old", proof=proof_for(client, "old", "abandon", proof_id="abandon-old"))  # noqa: E501
-    adapter.open_intent(store_id="s1", intent_id="new", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
+    adapter.open_intent(authority="sandbox", store_id="s1", intent_id="new", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     with pytest.raises(IntentConflict):
         adapter.commit_intent(store_id="s1", intent_id="old", expected_generation=4, proof=proof_for(client, "old", "commit", token=1))  # noqa: E501
     assert client.items[("anchor", (("store_id", "s1"),))]["generation"]["N"] == "4"
@@ -207,7 +212,7 @@ def test_delayed_commit_is_fenced_after_abandon_and_new_intent():
 def test_abandon_requires_custodian_witness_and_preserves_fenced_state():
     adapter, client = make_adapter(custodian=lambda p: p.get("custodian_verified") is True)
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
+    adapter.open_intent(authority="sandbox", store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "fence"))
     with pytest.raises(IntentUnavailable):
         adapter.abandon_intent(store_id="s1", intent_id="i1", proof={**proof_for(client, "i1", "abandon"), "custodian_verified": False})  # noqa: E501
@@ -218,7 +223,7 @@ def test_abandon_requires_custodian_witness_and_preserves_fenced_state():
 def test_proof_validation_fails_closed(proof):
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
+    adapter.open_intent(authority="sandbox", store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     with pytest.raises(IntentUnavailable):
         adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof)
 
@@ -226,7 +231,7 @@ def test_proof_validation_fails_closed(proof):
 def test_transaction_outage_does_not_partially_commit():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
+    adapter.open_intent(authority="sandbox", store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     client.fail_next_transaction = True
     with pytest.raises(IntentUnavailable):
         adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))  # noqa: E501
@@ -237,7 +242,7 @@ def test_transaction_outage_does_not_partially_commit():
 def test_proof_replay_idempotent_and_conflicting_replay_rejected():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
+    adapter.open_intent(authority="sandbox", store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     proof = proof_for(client, "i1", "fence", proof_id="p1")
     first = adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof)
     assert adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof) == first
@@ -249,7 +254,7 @@ def test_proof_replay_idempotent_and_conflicting_replay_rejected():
 def test_commit_rejects_same_generation_anchor_payload_tamper():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
+    adapter.open_intent(authority="sandbox", store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     # Simulate an out-of-band replacement that kept the generation but changed payload.
     client.items[("anchor", (("store_id", "s1"),))]["anchor_json"] = {"S": "{\"generation\":4,\"tampered\":true}"}  # noqa: E501
     with pytest.raises(IntentConflict):
@@ -261,7 +266,7 @@ def test_commit_rejects_same_generation_anchor_payload_tamper():
 def test_commit_recovers_when_transaction_committed_but_response_was_lost():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
+    adapter.open_intent(authority="sandbox", store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     client.fail_after_transaction = True
     result = adapter.commit_intent(store_id="s1", intent_id="i1", expected_generation=4, proof=proof_for(client, "i1", "commit"))  # noqa: E501
     assert result["status"] == "COMMITTED"
@@ -272,7 +277,7 @@ def test_open_recovers_after_transaction_response_loss():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
     client.fail_after_transaction = True
-    result = adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
+    result = adapter.open_intent(authority="sandbox", store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     assert result["status"] == "OPEN"
     assert client.items[("intents", (("intent_id", "i1"), ("store_id", "s1")))]["status"] == {"S": "OPEN"}  # noqa: E501
 
@@ -280,7 +285,7 @@ def test_open_recovers_after_transaction_response_loss():
 def test_fence_recovers_after_transaction_response_loss():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
+    adapter.open_intent(authority="sandbox", store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     client.fail_after_transaction = True
     result = adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "fence"))  # noqa: E501
     assert result["status"] == "FENCED"
@@ -289,7 +294,7 @@ def test_fence_recovers_after_transaction_response_loss():
 def test_abandon_recovers_after_transaction_response_loss():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
+    adapter.open_intent(authority="sandbox", store_id="s1", intent_id="i1", expected_generation=4, expected_anchor_json='{"generation":4}', proposed_anchor={"generation": 5})  # noqa: E501
     adapter.fence_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "fence"))
     client.fail_after_transaction = True
     result = adapter.abandon_intent(store_id="s1", intent_id="i1", proof=proof_for(client, "i1", "abandon"))  # noqa: E501
@@ -299,7 +304,7 @@ def test_abandon_recovers_after_transaction_response_loss():
 def test_fencing_token_is_never_reused_across_abandonment():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    opened1 = adapter.open_intent(
+    opened1 = adapter.open_intent(authority="sandbox", 
         store_id="s1", intent_id="first", expected_generation=4,
         expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
     )
@@ -311,7 +316,7 @@ def test_fencing_token_is_never_reused_across_abandonment():
         store_id="s1", intent_id="first", proof=proof_for(client, "first", "abandon")
     )
     assert abandoned["status"] == "ABANDONED"
-    opened2 = adapter.open_intent(
+    opened2 = adapter.open_intent(authority="sandbox", 
         store_id="s1", intent_id="second", expected_generation=4,
         expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
     )
@@ -324,7 +329,7 @@ def test_fencing_token_is_never_reused_across_abandonment():
 def test_proof_claim_scope_and_freshness_are_enforced():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(
+    adapter.open_intent(authority="sandbox", 
         store_id="s1", intent_id="i1", expected_generation=4,
         expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
     )
@@ -384,7 +389,7 @@ def test_anchor_store_advance_uses_reserved_token_and_atomic_transaction(monkeyp
             assert kwargs["candidate_checkpoint"] == envelope(floor1)
             return adapter.open_intent(**{
                 key: value for key, value in kwargs.items()
-                if key not in {"authority", "candidate_checkpoint"}
+                if key != "candidate_checkpoint"
             })
 
         def commit_intent(self, **kwargs):
@@ -444,6 +449,7 @@ def test_broker_validation_to_reservation_anchor_race_fails_closed():
         dispatch_broker_request(
             adapter, "/v1/intents/open", payload,
             open_intent_validator=validate_then_race,
+            scope_registry=_scopes(), client_cert_sha256="c" * 64,
         )
 
     assert ("intents", (("intent_id", "race-intent"), ("store_id", "s1"))) not in client.items
@@ -460,7 +466,7 @@ def test_concurrent_open_intents_reserve_one_current_slot_and_token():
     def reserve(intent_id):
         barrier.wait()
         try:
-            return adapter.open_intent(
+            return adapter.open_intent(authority="sandbox", 
                 store_id="s1", intent_id=intent_id, expected_generation=4,
                 expected_anchor_json='{"generation":4}',
                 proposed_anchor={"generation":5},
@@ -485,7 +491,7 @@ def test_open_recovery_is_durable_beyond_client_request_token_window():
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
     client.fail_after_transaction = True
 
-    first = adapter.open_intent(
+    first = adapter.open_intent(authority="sandbox", 
         store_id="s1", intent_id="stable-operation", expected_generation=4,
         expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
     )
@@ -494,7 +500,7 @@ def test_open_recovery_is_durable_beyond_client_request_token_window():
 
     # A later invocation (including one outside DynamoDB's 10-minute
     # ClientRequestToken window) must reconcile the durable row before writing.
-    second = adapter.open_intent(
+    second = adapter.open_intent(authority="sandbox", 
         store_id="s1", intent_id="stable-operation", expected_generation=4,
         expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
     )
@@ -505,14 +511,14 @@ def test_open_recovery_is_durable_beyond_client_request_token_window():
 def test_open_recovery_fails_closed_if_same_intent_is_no_longer_open():
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(
+    adapter.open_intent(authority="sandbox", 
         store_id="s1", intent_id="stable-operation", expected_generation=4,
         expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
     )
     pointer_key = ("intents", (("intent_id", "CURRENT"), ("store_id", "s1")))
     client.items[pointer_key]["status"] = {"S": "FENCED"}
     with pytest.raises(IntentConflict, match="no longer open"):
-        adapter.open_intent(
+        adapter.open_intent(authority="sandbox", 
             store_id="s1", intent_id="stable-operation", expected_generation=4,
             expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
         )
@@ -525,7 +531,7 @@ def test_open_recovery_fails_closed_if_same_intent_is_no_longer_open():
 def test_proof_rejects_fencing_token_and_transition_version_mismatch(claim, value):
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
-    adapter.open_intent(
+    adapter.open_intent(authority="sandbox", 
         store_id="s1", intent_id="i1", expected_generation=4,
         expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
     )
