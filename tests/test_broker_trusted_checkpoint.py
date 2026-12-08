@@ -193,8 +193,7 @@ def test_broker_rejects_candidate_content_that_does_not_match_anchor_pin():
     altered = dict(candidate, checkpoint_id="f" * 32)
     s3 = _FakeS3(floor, altered)
 
-    with pytest.raises(publication_intent_broker.BrokerRequestError):
-        _validator(_FakeAdapter(current), s3)(payload)
+    _assert_rejected_without_reservation(current, payload, s3)
 
 
 def test_broker_rejects_trusted_floor_id_substitution():
@@ -222,8 +221,7 @@ def test_broker_rejects_future_trusted_floor_timestamp_beyond_clock_skew():
     )
     s3 = _FakeS3(floor, candidate)
 
-    with pytest.raises(publication_intent_broker.BrokerRequestError, match="too far in the future"):
-        _validator(_FakeAdapter(current), s3)(payload)
+    _assert_rejected_without_reservation(current, payload, s3)
 
 
 
