@@ -279,8 +279,7 @@ class Ed25519TransitionProofVerifier:
         if not isinstance(proof, dict) or set(proof) != _PROOF_FIELDS:
             raise TrustConfigurationError("transition proof envelope schema is invalid")
         if (
-            proof["schema_version"] != 1
-            or isinstance(proof["schema_version"], bool)
+            not _is_schema_v1(proof["schema_version"])
             or not isinstance(proof["claims"], dict)
             or set(proof["claims"]) != _CLAIM_FIELDS
         ):
@@ -350,8 +349,7 @@ class CertificateScopeRegistry:
         if (
             not isinstance(parsed, dict)
             or set(parsed) != {"schema_version", "certificates"}
-            or parsed["schema_version"] != 1
-            or isinstance(parsed["schema_version"], bool)
+            or not _is_schema_v1(parsed["schema_version"])
             or not isinstance(parsed["certificates"], list)
             or not parsed["certificates"]
         ):
