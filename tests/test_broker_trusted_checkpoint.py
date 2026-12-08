@@ -200,6 +200,25 @@ def test_broker_reads_trusted_floor_and_exact_pinned_candidate_version():
     ]
 
 
+def test_broker_fails_closed_when_trusted_s3_storage_is_unavailable():
+    current, _, _, payload = _scenario()
+
+    class UnavailableS3:
+        def get_object(self, **kwargs):
+            raise OSError("offline test")
+
+    adapter = _FakeAdapter(current)
+    validator = _validator(adapter, UnavailableS3())
+    with pytest.raises(broker.IntentUnavailable):
+        broker.dispatch_broker_request(
+            adapter,
+            "/v1/intents/open",
+            payload,
+            open_intent_validator=validator,
+        )
+    assert adapter.calls == []
+
+
 def test_broker_rejects_s3_returning_a_different_candidate_version():
     current, floor, candidate, payload = _scenario()
     s3 = _FakeS3(floor, candidate, returned_version="attacker-version")
