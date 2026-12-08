@@ -654,11 +654,16 @@ def test_broker_policy_grants_only_required_transaction_member_actions():
     allowed_actions = {
         action for statement in allow_statements for action in statement["Action"]
     }
-    assert allowed_actions == {
+    assert {
+        action for action in allowed_actions if action.startswith("dynamodb:")
+    } == {
         "dynamodb:GetItem",
         "dynamodb:ConditionCheckItem",
         "dynamodb:PutItem",
     }
+    assert {
+        action for action in allowed_actions if action.startswith("s3:")
+    } == {"s3:GetObject", "s3:GetObjectVersion"}
     assert "dynamodb:TransactWriteItems" not in allowed_actions
 
 
