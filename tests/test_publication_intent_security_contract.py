@@ -1,0 +1,256 @@
+"""Fail-closed acceptance tests for the F-03 N3 runtime security contract.
+
+These tests intentionally precede the implementation. Their initial red state
+is expected until publication_intent_security.py and production composition are
+implemented on this remediation branch.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import importlib
+import json
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+
+DOMAIN_PUBLISHER = b"F03-N3-PUBLISHER-TRANSITION-PROOF-V1\n"
+DOMAIN_CUSTODIAN = b"F03-N3-CUSTODIAN-TRANSITION-WITNESS-V1\n"
+
+
+def _security_module():
+    return importlib.import_module("stage2_sdk_ai.publication_intent_security")
+
+
+def _canonical(value):
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    ).encode("utf-8")
+
+
+def _b64url(raw):
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _public_key(private_key):
+    return _b64url(
+        private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    )
+
+
+def _registry(role, kid, public_key, status="active"):
+    return json.dumps({
+        "schema_version": 1,
+        "role": role,
+        "keys": [{
+            "kid": kid,
+            "alg": "Ed25519",
+            "public_key": public_key,
+            "status": status,
+        }],
+    })
+
+
+def _claims():
+    return {
+        "action": "commit",
+        "store_id": "store-1",
+        "intent_id": "intent-1",
+        "expected_generation": 4,
+        "transition_version": 1,
+        "fencing_token": 1,
+        "anchor_sha256": "a" * 64,
+        "proposed_anchor_sha256": "b" * 64,
+        "issued_at": 1_790_000_000,
+        "nonce": "nonce-unique-1",
+    }
+
+
+def _proof(claims, publisher_key, custodian_key):
+    return {
+        "schema_version": 1,
+        "claims": claims,
+        "publisher_signature": {
+            "alg": "Ed25519",
+            "kid": "publisher-1",
+            "signature": _b64url(publisher_key.sign(DOMAIN_PUBLISHER + _canonical(claims))),
+        },
+        "custodian_signature": {
+            "alg": "Ed25519",
+            "kid": "custodian-1",
+            "signature": _b64url(custodian_key.sign(DOMAIN_CUSTODIAN + _canonical(claims))),
+        },
+    }
+
+
+def _verifier(publisher_registry, custodian_registry):
+    module = _security_module()
+    return module.Ed25519TransitionProofVerifier(
+        publisher_registry=publisher_registry,
+        custodian_registry=custodian_registry,
+        clock=lambda: 1_790_000_010,
+        max_age_seconds=60,
+    )
+
+
+def test_native_verifier_accepts_two_independent_signatures_over_same_claims():
+    module = _security_module()
+    publisher_key = Ed25519PrivateKey.generate()
+    custodian_key = Ed25519PrivateKey.generate()
+    publisher = module.TrustRegistry.from_json(
+        _registry("publisher", "publisher-1", _public_key(publisher_key)),
+        expected_role="publisher",
+    )
+    custodian = module.TrustRegistry.from_json(
+        _registry("custodian", "custodian-1", _public_key(custodian_key)),
+        expected_role="custodian",
+    )
+    claims = _claims()
+    proof = _proof(claims, publisher_key, custodian_key)
+
+    assert _verifier(publisher, custodian).verify(
+        proof,
+        expected_claims={
+            "action": "commit",
+            "store_id": "store-1",
+            "intent_id": "intent-1",
+            "expected_generation": 4,
+            "transition_version": 1,
+            "fencing_token": 1,
+            "anchor_sha256": "a" * 64,
+            "proposed_anchor_sha256": "b" * 64,
+        },
+    ) is True
+
+
+@pytest.mark.parametrize("mutation", [
+    "altered_claims",
+    "publisher_signature",
+    "custodian_signature",
+    "unknown_publisher_kid",
+    "unknown_custodian_kid",
+    "revoked_publisher",
+    "revoked_custodian",
+    "wrong_role_registry",
+    "shared_key_material",
+    "invalid_signature_encoding",
+    "extra_envelope_field",
+    "extra_claim_field",
+])
+def test_native_verifier_rejects_invalid_or_cross_role_proofs(mutation):
+    module = _security_module()
+    publisher_key = Ed25519PrivateKey.generate()
+    custodian_key = Ed25519PrivateKey.generate()
+    publisher = module.TrustRegistry.from_json(
+        _registry("publisher", "publisher-1", _public_key(publisher_key)),
+        expected_role="publisher",
+    )
+    custodian = module.TrustRegistry.from_json(
+        _registry("custodian", "custodian-1", _public_key(custodian_key)),
+        expected_role="custodian",
+    )
+    claims = _claims()
+    proof = _proof(claims, publisher_key, custodian_key)
+
+    if mutation == "altered_claims":
+        proof["claims"]["store_id"] = "other-store"
+    elif mutation == "publisher_signature":
+        proof["publisher_signature"]["signature"] = _b64url(b"bad")
+    elif mutation == "custodian_signature":
+        proof["custodian_signature"]["signature"] = _b64url(b"bad")
+    elif mutation == "unknown_publisher_kid":
+        proof["publisher_signature"]["kid"] = "unknown"
+    elif mutation == "unknown_custodian_kid":
+        proof["custodian_signature"]["kid"] = "unknown"
+    elif mutation == "revoked_publisher":
+        publisher = module.TrustRegistry.from_json(
+            _registry("publisher", "publisher-1", _public_key(publisher_key), "revoked"),
+            expected_role="publisher",
+        )
+    elif mutation == "revoked_custodian":
+        custodian = module.TrustRegistry.from_json(
+            _registry("custodian", "custodian-1", _public_key(custodian_key), "revoked"),
+            expected_role="custodian",
+        )
+    elif mutation == "wrong_role_registry":
+        publisher = module.TrustRegistry.from_json(
+            _registry("custodian", "publisher-1", _public_key(publisher_key)),
+            expected_role="publisher",
+        )
+    elif mutation == "shared_key_material":
+        custodian = module.TrustRegistry.from_json(
+            _registry("custodian", "custodian-1", _public_key(publisher_key)),
+            expected_role="custodian",
+        )
+    elif mutation == "invalid_signature_encoding":
+        proof["publisher_signature"]["signature"] = "%%%not-base64url%%%"
+    elif mutation == "extra_envelope_field":
+        proof["unexpected"] = True
+    elif mutation == "extra_claim_field":
+        proof["claims"]["authority"] = "caller-controlled"
+
+    with pytest.raises((ValueError, RuntimeError)):
+        _verifier(publisher, custodian).verify(proof, expected_claims=claims)
+
+
+@pytest.mark.parametrize("document", [
+    '{"schema_version":1,"role":"publisher","keys":[],"keys":[]}',
+    '{"schema_version":2,"role":"publisher","keys":[]}',
+    '{"schema_version":1,"role":"custodian","keys":[]}',
+    '{"schema_version":1,"role":"publisher","keys":[{"kid":"x","alg":"RSA","public_key":"x","status":"active"}]}',
+    '{"schema_version":1,"role":"publisher","keys":[{"kid":"x","alg":"Ed25519","public_key":"bad","status":"active"}]}',
+    '{"schema_version":1,"role":"publisher","keys":[{"kid":"x","alg":"Ed25519","public_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","status":"unknown"}]}',
+])
+def test_trust_registry_rejects_malformed_or_wrong_role_documents(document):
+    module = _security_module()
+    with pytest.raises((ValueError, RuntimeError)):
+        module.TrustRegistry.from_json(document, expected_role="publisher")
+
+
+def test_trust_registry_rejects_duplicate_key_ids_and_material():
+    module = _security_module()
+    key = _public_key(Ed25519PrivateKey.generate())
+    document = json.dumps({
+        "schema_version": 1,
+        "role": "publisher",
+        "keys": [
+            {"kid": "same", "alg": "Ed25519", "public_key": key, "status": "active"},
+            {"kid": "same", "alg": "Ed25519", "public_key": key, "status": "active"},
+        ],
+    })
+    with pytest.raises((ValueError, RuntimeError)):
+        module.TrustRegistry.from_json(document, expected_role="publisher")
+
+
+def test_certificate_scope_registry_requires_exact_authority_store_pair():
+    module = _security_module()
+    fingerprint = hashlib.sha256(b"client certificate DER").hexdigest()
+    registry = module.CertificateScopeRegistry.from_json(json.dumps({
+        "schema_version": 1,
+        "certificates": [{
+            "sha256": fingerprint,
+            "scopes": [{"authority": "sandbox", "store_id": "store-1"}],
+        }],
+    }))
+    assert registry.authorize(
+        cert_sha256=fingerprint, authority="sandbox", store_id="store-1"
+    ) is True
+    with pytest.raises((ValueError, PermissionError)):
+        registry.authorize(
+            cert_sha256=fingerprint, authority="sandbox", store_id="store-2"
+        )
+    with pytest.raises((ValueError, PermissionError)):
+        registry.authorize(
+            cert_sha256=fingerprint, authority="other", store_id="store-1"
+        )
+
+
+def test_production_factory_rejects_missing_trust_or_scope_configuration_before_bind():
+    module = _security_module()
+    with pytest.raises((ValueError, RuntimeError)):
+        module.create_production_broker_server_from_config(
+            adapter=object(),
+            config={},
+        )
