@@ -7,7 +7,7 @@ import json
 import pytest
 
 from stage2_sdk_ai.external_monotonic_anchor import build_anchor
-from stage2_sdk_ai.publication_intent_broker import make_anchor_advancement_validator
+from stage2_sdk_ai.publication_intent_broker import BrokerRequestError, make_anchor_advancement_validator
 
 
 AUTHORITY = "sandbox"
@@ -164,7 +164,7 @@ def test_broker_rejects_s3_returning_a_different_candidate_version():
     current, floor, candidate, payload = _scenario()
     s3 = _FakeS3(floor, candidate, returned_version="attacker-version")
 
-    with pytest.raises(Exception):
+    with pytest.raises(BrokerRequestError):
         _validator(_FakeAdapter(current), s3)(payload)
 
 
