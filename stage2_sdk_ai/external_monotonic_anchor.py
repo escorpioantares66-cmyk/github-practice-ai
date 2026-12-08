@@ -262,8 +262,15 @@ def validate_advancement(
     authority: str,
     store_id: str,
     candidate_checkpoint: Any,
+    verify_history: bool = True,
 ) -> dict[str, Any]:
-    """Validate monotonic fields and verify both checkpoint pins against history."""
+    """Validate monotonic fields and the candidate pin.
+
+    By default, both checkpoint pins are also checked against the local audit
+    history. A separately isolated broker may set verify_history=False only
+    after independently authenticating the trusted floor and retrieving the
+    exact candidate object version from its publisher-inaccessible trust store.
+    """
     old = validate_anchor(current, authority=authority, store_id=store_id)
     new = validate_anchor(proposed, authority=authority, store_id=store_id)
     if new["generation"] != old["generation"] + 1:
@@ -307,20 +314,21 @@ def validate_advancement(
         raise AuditCheckpointIntegrityError(
             "proposed candidate envelope does not match pinned candidate metadata"
         )
-    # Verify both old and new candidates against the publisher's local audit
-    # authority. This prevents a metadata-only forward rebaseline/fork.
-    checkpoint_integrity.verify_checkpoint(
-        _anchor_floor_envelope(old), authority=authority, store_id=store_id
-    )
-    checkpoint_integrity.verify_checkpoint(
-        _anchor_floor_envelope(new), authority=authority, store_id=store_id
-    )
-    checkpoint_integrity.verify_checkpoint(
-        _anchor_candidate_envelope(old), authority=authority, store_id=store_id
-    )
-    checkpoint_integrity.verify_checkpoint(
-        candidate, authority=authority, store_id=store_id
-    )
+    if verify_history:
+        # Verify both old and new candidates against the local audit authority.
+        # This prevents a metadata-only forward rebaseline/fork.
+        checkpoint_integrity.verify_checkpoint(
+            _anchor_floor_envelope(old), authority=authority, store_id=store_id
+        )
+        checkpoint_integrity.verify_checkpoint(
+            _anchor_floor_envelope(new), authority=authority, store_id=store_id
+        )
+        checkpoint_integrity.verify_checkpoint(
+            _anchor_candidate_envelope(old), authority=authority, store_id=store_id
+        )
+        checkpoint_integrity.verify_checkpoint(
+            candidate, authority=authority, store_id=store_id
+        )
     return new
 
 
