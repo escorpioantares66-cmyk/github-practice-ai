@@ -14,7 +14,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import socket
 import ssl
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -26,6 +28,7 @@ from .publication_intent_transactions import IntentConflict, IntentUnavailable
 
 _MAX_BODY_BYTES = 1_048_576
 _SOCKET_TIMEOUT_SECONDS = 10.0
+_MAX_CONNECTIONS = 32
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _ROUTES = {
     "/v1/intents/open": "open_intent",
@@ -268,22 +271,74 @@ def create_broker_server(
     client_ca_file: str,
     allowed_client_cert_sha256: set[str],
     open_intent_validator: Callable[[dict[str, Any]], bool],
+    connection_timeout_seconds: float = _SOCKET_TIMEOUT_SECONDS,
+    max_connections: int = _MAX_CONNECTIONS,
 ) -> ThreadingHTTPServer:
     """Create an mTLS-only server with a pinned client-certificate allow-list."""
     if not callable(open_intent_validator):
         raise BrokerRequestError("independent open-intent validator is required")
+    if (isinstance(connection_timeout_seconds, bool)
+            or not isinstance(connection_timeout_seconds, (int, float))
+            or connection_timeout_seconds <= 0):
+        raise BrokerRequestError("connection timeout must be positive")
+    if isinstance(max_connections, bool) or not isinstance(max_connections, int) or max_connections < 1:
+        raise BrokerRequestError("maximum connections must be a positive integer")
     fingerprints = {
         value.replace(":", "").lower() for value in allowed_client_cert_sha256
     }
     if not fingerprints or any(not re.fullmatch(r"[0-9a-f]{64}", item) for item in fingerprints):
         raise BrokerRequestError("at least one valid SHA-256 client certificate pin is required")
+    ssl_context = create_server_ssl_context(
+        server_cert_file=server_cert_file,
+        server_key_file=server_key_file,
+        client_ca_file=client_ca_file,
+    )
+
+    class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+        daemon_threads = True
+        block_on_close = False
+
+        def __init__(self, server_address, handler_class):
+            self.ssl_context = ssl_context
+            self.connection_timeout_seconds = float(connection_timeout_seconds)
+            self.connection_slots = threading.BoundedSemaphore(max_connections)
+            super().__init__(server_address, handler_class)
+
+        def process_request(self, request, client_address):
+            if not self.connection_slots.acquire(blocking=False):
+                self.shutdown_request(request)
+                return
+            try:
+                super().process_request(request, client_address)
+            except Exception:
+                self.connection_slots.release()
+                raise
+
+        def process_request_thread(self, request, client_address):
+            wrapped = None
+            try:
+                request.settimeout(self.connection_timeout_seconds)
+                wrapped = self.ssl_context.wrap_socket(
+                    request, server_side=True, do_handshake_on_connect=False
+                )
+                wrapped.settimeout(self.connection_timeout_seconds)
+                wrapped.do_handshake()
+                super().process_request_thread(wrapped, client_address)
+            except (ssl.SSLError, OSError, TimeoutError):
+                if wrapped is not None:
+                    wrapped.close()
+                else:
+                    request.close()
+            finally:
+                self.connection_slots.release()
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "PublicationIntentBroker"
         sys_version = ""
 
         def setup(self) -> None:
             super().setup()
-            self.connection.settimeout(_SOCKET_TIMEOUT_SECONDS)
+            self.connection.settimeout(connection_timeout_seconds)
 
         def log_message(self, fmt: str, *args: Any) -> None:
             # Never log request bodies, proofs, or certificate material.
@@ -345,10 +400,4 @@ def create_broker_server(
         def do_DELETE(self) -> None:  # noqa: N802
             self._respond(405, {"error": "method not allowed"})
 
-    server = ThreadingHTTPServer((host, port), Handler)
-    server.socket = create_server_ssl_context(
-        server_cert_file=server_cert_file,
-        server_key_file=server_key_file,
-        client_ca_file=client_ca_file,
-    ).wrap_socket(server.socket, server_side=True)
-    return server
+    return BoundedThreadingHTTPServer((host, port), Handler)
