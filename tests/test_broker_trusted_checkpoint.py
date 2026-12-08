@@ -15,7 +15,6 @@ from stage2_sdk_ai import (
     publication_intent_broker as broker,
 )
 
-
 AUTHORITY = "sandbox"
 STORE_ID = "broker-store-test"
 NOW = 1_000.0
