@@ -136,7 +136,7 @@ class TrustRegistry:
         return cls(expected_role, keys)
 
     @classmethod
-    def from_file(cls, path: str | Path, *, expected_role: str) -> "TrustRegistry":
+    def from_file(cls, path: str | Path, *, expected_role: str) -> TrustRegistry:
         try:
             document = Path(path).read_bytes()
         except (OSError, TypeError) as exc:
@@ -251,7 +251,10 @@ class Ed25519TransitionProofVerifier:
         ):
             raise TrustConfigurationError("transition proof claims schema is invalid")
         claims = proof["claims"]
-        if not isinstance(claims["action"], str) or claims["action"] not in {"commit", "fence", "abandon"}:
+        if (
+            not isinstance(claims["action"], str)
+            or claims["action"] not in {"commit", "fence", "abandon"}
+        ):
             raise TrustConfigurationError("transition action is invalid")
         for field in ("store_id", "intent_id", "nonce"):
             if not isinstance(claims[field], str) or not _ID.fullmatch(claims[field]):
