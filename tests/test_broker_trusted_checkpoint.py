@@ -165,6 +165,23 @@ def _assert_rejected_without_reservation(current, payload, s3):
     assert adapter.calls == []
 
 
+def test_broker_requires_all_trusted_store_settings(monkeypatch):
+    current, _, _, _ = _scenario()
+    for name in (
+        "AGENT_AUDIT_CHECKPOINT_S3_BUCKET",
+        "AGENT_SANDBOX_AUDIT_CHECKPOINT_S3_KEY",
+        "AGENT_SANDBOX_AUDIT_CHECKPOINT_FLOOR_S3_KEY",
+        "AGENT_SANDBOX_AUDIT_STORE_ID",
+        "AGENT_SANDBOX_AUDIT_CHECKPOINT_MAX_FUTURE_SKEW_SECONDS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    with pytest.raises(publication_intent_broker.BrokerRequestError):
+        publication_intent_broker.make_anchor_advancement_validator(
+            _FakeAdapter(current), s3_client=object()
+        )
+
+
 def test_broker_reads_trusted_floor_and_exact_pinned_candidate_version():
     current, floor, candidate, payload = _scenario()
     s3 = _FakeS3(floor, candidate)
