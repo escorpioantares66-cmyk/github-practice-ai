@@ -58,54 +58,16 @@ Resources:
               - !Ref IntentTableArn
           # The publisher must not be able to alter either independent trust
           # object, even if another identity policy would otherwise grant it.
-          - Sid: DenyPublisherTrustStoreRead
+          # The publisher is denied every S3 action on the trust bucket and
+          # both exact trust objects, even if another policy grants access.
+          - Sid: DenyPublisherAnyTrustedCheckpointAccess
             Effect: Deny
             Action:
-              - s3:GetObject
-              - s3:GetObjectVersion
-            Resource:
-              - !Ref TrustedFloorObjectArn
-              - !Ref CandidateCheckpointObjectArn
-          - Sid: DenyPublisherTrustBucketEnumeration
-            Effect: Deny
-            Action:
-              - s3:ListBucket
-              - s3:ListBucketVersions
+              - s3:*
             Resource:
               - !Ref TrustedCheckpointBucketArn
-          - Sid: DenyPublisherTrustStoreMutation
-            Effect: Deny
-            Action:
-              - s3:PutObject
-              - s3:DeleteObject
-              - s3:DeleteObjectVersion
-              - s3:PutObjectAcl
-              - s3:PutObjectVersionAcl
-              - s3:PutObjectTagging
-              - s3:PutObjectVersionTagging
-              - s3:DeleteObjectTagging
-              - s3:DeleteObjectVersionTagging
-              - s3:PutObjectRetention
-              - s3:PutObjectLegalHold
-            Resource:
               - !Ref TrustedFloorObjectArn
               - !Ref CandidateCheckpointObjectArn
-          - Sid: DenyPublisherTrustBucketAdministration
-            Effect: Deny
-            Action:
-              - s3:DeleteBucket
-              - s3:PutBucketPolicy
-              - s3:DeleteBucketPolicy
-              - s3:PutBucketAcl
-              - s3:PutBucketPublicAccessBlock
-              - s3:PutBucketOwnershipControls
-              - s3:PutEncryptionConfiguration
-              - s3:PutBucketTagging
-              - s3:PutBucketVersioning
-              - s3:PutLifecycleConfiguration
-              - s3:PutBucketObjectLockConfiguration
-            Resource:
-              - !Ref TrustedCheckpointBucketArn
           - Sid: DenyPublisherTrustStoreOperatorAccess
             Effect: Deny
             Action:
