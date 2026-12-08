@@ -7,7 +7,10 @@ import json
 import pytest
 
 from stage2_sdk_ai.external_monotonic_anchor import build_anchor
-from stage2_sdk_ai.publication_intent_broker import BrokerRequestError, make_anchor_advancement_validator
+from stage2_sdk_ai.publication_intent_broker import (
+    BrokerRequestError,
+    make_anchor_advancement_validator,
+)
 
 
 AUTHORITY = "sandbox"
