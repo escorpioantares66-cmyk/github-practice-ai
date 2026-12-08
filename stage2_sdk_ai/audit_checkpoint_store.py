@@ -1,7 +1,9 @@
 """Read-only S3 retrieval and local export for independent audit checkpoints.
 
-The application role should have s3:GetObject only. Checkpoint publication is
-an operator-controlled action using separate AWS credentials.
+The separately governed verifier role needs s3:GetObject on the trusted-floor
+manifest, s3:GetObjectVersion on the pinned candidate, and a consistent
+DynamoDB anchor read. The publisher identity must not receive trust-store
+access. Checkpoint publication uses separate operator credentials.
 """
 from __future__ import annotations
 
@@ -145,7 +147,7 @@ def verify_sandbox_audit_log_from_s3(
 ) -> dict[str, Any]:
     """Enforce the sandbox audit's independent S3 checkpoint and trusted floor.
 
-    The application role is read-only. The candidate checkpoint and operator-
+    The verifier role is read-only. The candidate checkpoint and operator-
     accepted floor are separately retained S3 objects; this function never
     creates, advances, repairs, or replaces either object.
     """
