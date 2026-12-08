@@ -14,7 +14,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import socket
 import ssl
 import threading
 import urllib.error
@@ -281,7 +280,11 @@ def create_broker_server(
             or not isinstance(connection_timeout_seconds, (int, float))
             or connection_timeout_seconds <= 0):
         raise BrokerRequestError("connection timeout must be positive")
-    if isinstance(max_connections, bool) or not isinstance(max_connections, int) or max_connections < 1:
+    if (
+        isinstance(max_connections, bool)
+        or not isinstance(max_connections, int)
+        or max_connections < 1
+    ):
         raise BrokerRequestError("maximum connections must be a positive integer")
     fingerprints = {
         value.replace(":", "").lower() for value in allowed_client_cert_sha256
