@@ -102,7 +102,11 @@ def test_s3_checkpoint_closes_response_body_when_oversized():
 def test_sandbox_s3_verifier_uses_shared_future_clock_skew(monkeypatch):
     from stage2_sdk_ai import (
         audit_checkpoint_integrity as integrity,
+    )
+    from stage2_sdk_ai import (
         dynamodb_monotonic_anchor as anchor_store,
+    )
+    from stage2_sdk_ai import (
         external_monotonic_anchor as anchor,
     )
 
