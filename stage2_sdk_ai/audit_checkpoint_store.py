@@ -181,12 +181,15 @@ def verify_sandbox_audit_log_from_s3(
                 "Sandbox checkpoint maximum age policy is not configured"
             ) from exc
     if max_future_skew_seconds is None:
-        try:
-            max_future_skew_seconds = float(raw_future_skew)
-        except (TypeError, ValueError) as exc:
-            raise AuditCheckpointStoreError(
-                "Sandbox checkpoint future clock-skew policy is not configured"
-            ) from exc
+        if raw_future_skew:
+            try:
+                max_future_skew_seconds = float(raw_future_skew)
+            except (TypeError, ValueError) as exc:
+                raise AuditCheckpointStoreError(
+                    "Sandbox checkpoint future clock-skew policy is invalid"
+                ) from exc
+        else:
+            max_future_skew_seconds = 0.0
     if (
         isinstance(max_future_skew_seconds, bool)
         or not isinstance(max_future_skew_seconds, (int, float))
