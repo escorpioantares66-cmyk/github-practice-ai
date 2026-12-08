@@ -77,6 +77,11 @@ Resources:
               - s3:DeleteBucket
               - s3:PutBucketPolicy
               - s3:DeleteBucketPolicy
+              - s3:PutBucketAcl
+              - s3:PutBucketPublicAccessBlock
+              - s3:PutBucketOwnershipControls
+              - s3:PutEncryptionConfiguration
+              - s3:PutBucketTagging
               - s3:PutBucketVersioning
               - s3:PutLifecycleConfiguration
               - s3:PutBucketObjectLockConfiguration
