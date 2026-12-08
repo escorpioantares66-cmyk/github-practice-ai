@@ -26,7 +26,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 
 from . import audit_checkpoint_integrity as checkpoint_integrity
-from .external_monotonic_anchor import validate_advancement, validate_floor_against_anchor
+from .external_monotonic_anchor import (
+    validate_advancement_metadata,
+    validate_floor_against_anchor,
+)
 from .publication_intent_transactions import IntentConflict, IntentUnavailable
 
 _MAX_BODY_BYTES = 1_048_576
@@ -286,13 +289,12 @@ def make_anchor_advancement_validator(
             raise BrokerRequestError("trusted checkpoint timestamp is too far in the future")
 
         try:
-            checked = validate_advancement(
+            checked = validate_advancement_metadata(
                 current,
                 proposed,
                 authority=authority,
                 store_id=requested_store_id,
                 candidate_checkpoint=candidate,
-                verify_history=False,
             )
         except Exception as exc:
             raise BrokerRequestError("monotonic checkpoint advancement was rejected") from exc
