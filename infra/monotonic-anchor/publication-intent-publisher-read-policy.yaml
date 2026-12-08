@@ -58,6 +58,21 @@ Resources:
               - !Ref IntentTableArn
           # The publisher must not be able to alter either independent trust
           # object, even if another identity policy would otherwise grant it.
+          - Sid: DenyPublisherTrustStoreRead
+            Effect: Deny
+            Action:
+              - s3:GetObject
+              - s3:GetObjectVersion
+            Resource:
+              - !Ref TrustedFloorObjectArn
+              - !Ref CandidateCheckpointObjectArn
+          - Sid: DenyPublisherTrustBucketEnumeration
+            Effect: Deny
+            Action:
+              - s3:ListBucket
+              - s3:ListBucketVersions
+            Resource:
+              - !Ref TrustedCheckpointBucketArn
           - Sid: DenyPublisherTrustStoreMutation
             Effect: Deny
             Action:
