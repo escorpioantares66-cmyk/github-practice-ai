@@ -324,43 +324,17 @@ def test_broker_and_publisher_s3_policy_scopes_are_read_only_and_separated():
         if action.startswith("s3:")
     ]
     assert publisher_s3_allows == []
-    read_deny = next(
+    trust_store_deny = next(
         item for item in publisher_statements
-        if item["Sid"] == "DenyPublisherTrustStoreRead"
+        if item["Sid"] == "DenyPublisherAnyTrustedCheckpointAccess"
     )
-    assert read_deny["Effect"] == "Deny"
-    assert set(read_deny["Action"]) == {"s3:GetObject", "s3:GetObjectVersion"}
-    assert set(read_deny["Resource"]) == {
-        "TrustedFloorObjectArn", "CandidateCheckpointObjectArn"
+    assert trust_store_deny["Effect"] == "Deny"
+    assert trust_store_deny["Action"] == ["s3:*"]
+    assert set(trust_store_deny["Resource"]) == {
+        "TrustedCheckpointBucketArn",
+        "TrustedFloorObjectArn",
+        "CandidateCheckpointObjectArn",
     }
-    list_deny = next(
-        item for item in publisher_statements
-        if item["Sid"] == "DenyPublisherTrustBucketEnumeration"
-    )
-    assert list_deny["Effect"] == "Deny"
-    assert set(list_deny["Action"]) == {"s3:ListBucket", "s3:ListBucketVersions"}
-    assert list_deny["Resource"] == ["TrustedCheckpointBucketArn"]
-    object_deny = next(
-        item for item in publisher_statements
-        if item["Sid"] == "DenyPublisherTrustStoreMutation"
-    )
-    bucket_deny = next(
-        item for item in publisher_statements
-        if item["Sid"] == "DenyPublisherTrustBucketAdministration"
-    )
-    assert object_deny["Effect"] == "Deny"
-    assert set(object_deny["Resource"]) == {
-        "TrustedFloorObjectArn", "CandidateCheckpointObjectArn"
-    }
-    assert {
-        "s3:PutObject", "s3:DeleteObject", "s3:DeleteObjectVersion"
-    }.issubset(set(object_deny["Action"]))
-    assert bucket_deny["Effect"] == "Deny"
-    assert bucket_deny["Resource"] == ["TrustedCheckpointBucketArn"]
-    assert {
-        "s3:PutBucketPolicy", "s3:PutBucketVersioning",
-        "s3:PutLifecycleConfiguration", "s3:PutBucketObjectLockConfiguration",
-    }.issubset(set(bucket_deny["Action"]))
     operator_deny = next(
         item for item in publisher_statements
         if item["Sid"] == "DenyPublisherTrustStoreOperatorAccess"
