@@ -559,19 +559,32 @@ def test_broker_policy_grants_only_required_transaction_member_actions():
     by_sid = {statement["Sid"]: statement for statement in statements}
     table_resources = ["AnchorTableArn", "IntentTableArn"]
 
-    # These are the complete Allow grants: read plus the two member actions
-    # the adapter actually emits inside TransactWriteItems.
+    # These are the complete Allow grants: DynamoDB transaction members plus
+    # the two exact S3 reads required for trusted checkpoint verification.
     allow_statements = [s for s in statements if s["Effect"] == "Allow"]
     assert {s["Sid"] for s in allow_statements} == {
         "BrokerConsistentReads",
         "BrokerConditionCheckTransactionMember",
         "BrokerTransactionalPutMember",
+        "BrokerReadTrustedFloorManifest",
+        "BrokerReadPinnedCandidateVersion",
     }
     assert by_sid["BrokerConsistentReads"]["Action"] == ["dynamodb:GetItem"]
     assert by_sid["BrokerConditionCheckTransactionMember"]["Action"] == [
         "dynamodb:ConditionCheckItem"
     ]
     assert by_sid["BrokerTransactionalPutMember"]["Action"] == ["dynamodb:PutItem"]
+
+    assert by_sid["BrokerReadTrustedFloorManifest"]["Action"] == ["s3:GetObject"]
+    assert by_sid["BrokerReadTrustedFloorManifest"]["Resource"] == [
+        "TrustedFloorObjectArn"
+    ]
+    assert by_sid["BrokerReadPinnedCandidateVersion"]["Action"] == [
+        "s3:GetObjectVersion"
+    ]
+    assert by_sid["BrokerReadPinnedCandidateVersion"]["Resource"] == [
+        "CandidateCheckpointObjectArn"
+    ]
 
     assert by_sid["BrokerConsistentReads"]["Resource"] == table_resources
     assert by_sid["BrokerConditionCheckTransactionMember"]["Resource"] == [
