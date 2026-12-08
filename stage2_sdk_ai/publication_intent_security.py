@@ -209,6 +209,35 @@ class Ed25519TransitionProofVerifier:
         signature = _decode_b64url(envelope["signature"], expected_length=64)
         key.verify(signature, domain + claims_bytes)
 
+    def _verify_role(self, proof: Any, *, role: str) -> bool:
+        if not isinstance(proof, dict) or set(proof) != _PROOF_FIELDS:
+            raise TrustConfigurationError("transition proof envelope schema is invalid")
+        claims = proof.get("claims")
+        if not isinstance(claims, dict) or set(claims) != _CLAIM_FIELDS:
+            raise TrustConfigurationError("transition proof claims schema is invalid")
+        claims_bytes = _canonical(claims)
+        if role == "publisher":
+            self._verify_envelope(
+                proof["publisher_signature"], registry=self.publisher_registry,
+                domain=_PUBLISHER_DOMAIN, claims_bytes=claims_bytes,
+            )
+        elif role == "custodian":
+            self._verify_envelope(
+                proof["custodian_signature"], registry=self.custodian_registry,
+                domain=_CUSTODIAN_DOMAIN, claims_bytes=claims_bytes,
+            )
+        else:
+            raise TrustConfigurationError("unknown proof signer role")
+        return True
+
+    def verify_publisher(self, proof: Any) -> bool:
+        """Callback-compatible publisher signature verifier for the transaction adapter."""
+        return self._verify_role(proof, role="publisher")
+
+    def verify_custodian(self, proof: Any) -> bool:
+        """Callback-compatible custodian signature verifier for the transaction adapter."""
+        return self._verify_role(proof, role="custodian")
+
     def verify(
         self, proof: Any, *, expected_claims: dict[str, Any] | None = None
     ) -> bool:
