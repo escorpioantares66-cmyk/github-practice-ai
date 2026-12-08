@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import hashlib
+import socket
 import ssl
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -333,9 +335,9 @@ def test_broker_server_requires_client_cert_and_tls_12(tmp_path):
         open_intent_validator=lambda _: True,
     )
     try:
-        assert isinstance(server.socket, ssl.SSLSocket)
-        assert server.socket.context.verify_mode == ssl.CERT_REQUIRED
-        assert server.socket.context.minimum_version == ssl.TLSVersion.TLSv1_2
+        assert not isinstance(server.socket, ssl.SSLSocket)
+        assert server.ssl_context.verify_mode == ssl.CERT_REQUIRED
+        assert server.ssl_context.minimum_version == ssl.TLSVersion.TLSv1_2
     finally:
         server.server_close()
 
@@ -360,3 +362,83 @@ def test_broker_conflict_is_not_translated_to_success():
             },
             open_intent_validator=lambda _: True,
         )
+
+
+def test_silent_tls_handshake_does_not_block_valid_client(tmp_path):
+    pki = _pki(tmp_path)
+    adapter = FakeAdapter()
+    server = create_broker_server(
+        adapter,
+        host="127.0.0.1",
+        port=0,
+        server_cert_file=str(pki["server_cert"]),
+        server_key_file=str(pki["server_key"]),
+        client_ca_file=str(pki["ca"]),
+        allowed_client_cert_sha256={pki["client_pin"]},
+        open_intent_validator=lambda _: True,
+        connection_timeout_seconds=0.4,
+        max_connections=4,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    _, port = server.server_address
+    silent = socket.create_connection(("127.0.0.1", port), timeout=2)
+    silent.settimeout(2)
+    try:
+        # This peer sends no TLS ClientHello. Its handshake must consume only
+        # its own worker, not the accept loop or another request's worker.
+        time.sleep(0.05)
+        client = PublicationIntentBrokerClient(
+            f"https://localhost:{port}",
+            ca_file=str(pki["ca"]),
+            client_cert_file=str(pki["client_cert"]),
+            client_key_file=str(pki["client_key"]),
+            timeout_seconds=2,
+        )
+        started = time.monotonic()
+        result = client.commit_intent(
+            store_id="store-1", intent_id="intent-1", expected_generation=4,
+            proof={"claims": {"action": "commit"}},
+        )
+        assert result["status"] == "COMMITTED"
+        assert time.monotonic() - started < 1.5
+
+        # The handshake deadline starts at accept; the silent peer is closed.
+        assert silent.recv(1) == b""
+        assert len(adapter.calls) == 1
+    finally:
+        silent.close()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_broker_rejects_connections_above_configured_cap(tmp_path):
+    pki = _pki(tmp_path)
+    server = create_broker_server(
+        FakeAdapter(), host="127.0.0.1", port=0,
+        server_cert_file=str(pki["server_cert"]),
+        server_key_file=str(pki["server_key"]),
+        client_ca_file=str(pki["ca"]),
+        allowed_client_cert_sha256={pki["client_pin"]},
+        open_intent_validator=lambda _: True,
+        connection_timeout_seconds=1.0,
+        max_connections=1,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    _, port = server.server_address
+    first = socket.create_connection(("127.0.0.1", port), timeout=2)
+    second = socket.create_connection(("127.0.0.1", port), timeout=2)
+    second.settimeout(2)
+    try:
+        # One silent connection occupies the sole slot; the next accepted
+        # connection is closed without creating another worker.
+        assert second.recv(1) == b""
+        assert server.connection_slots._value == 0
+    finally:
+        first.close()
+        second.close()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
