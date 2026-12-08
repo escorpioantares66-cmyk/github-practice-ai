@@ -120,6 +120,7 @@ class TrustRegistry:
                 not isinstance(entry, dict)
                 or set(entry) != {"kid", "alg", "public_key", "status"}
                 or entry["alg"] != "Ed25519"
+                or not isinstance(entry["status"], str)
                 or not isinstance(entry["kid"], str)
                 or not _ID.fullmatch(entry["kid"])
                 or entry["status"] not in {"active", "revoked"}
@@ -251,7 +252,7 @@ class Ed25519TransitionProofVerifier:
         ):
             raise TrustConfigurationError("transition proof claims schema is invalid")
         claims = proof["claims"]
-        if claims["action"] not in {"commit", "fence", "abandon"}:
+        if not isinstance(claims["action"], str) or claims["action"] not in {"commit", "fence", "abandon"}:
             raise TrustConfigurationError("transition action is invalid")
         for field in ("store_id", "intent_id", "nonce"):
             if not isinstance(claims[field], str) or not _ID.fullmatch(claims[field]):
