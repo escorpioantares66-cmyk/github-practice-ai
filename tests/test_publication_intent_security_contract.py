@@ -129,6 +129,30 @@ def test_native_verifier_accepts_two_independent_signatures_over_same_claims():
     ) is True
 
 
+@pytest.mark.parametrize("verifier_method", ["verify_publisher", "verify_custodian"])
+@pytest.mark.parametrize("schema_version", [999, True])
+def test_role_specific_verifiers_reject_unsupported_schema_version(
+    verifier_method, schema_version
+):
+    module = _security_module()
+    publisher_key = Ed25519PrivateKey.generate()
+    custodian_key = Ed25519PrivateKey.generate()
+    publisher = module.TrustRegistry.from_json(
+        _registry("publisher", "publisher-1", _public_key(publisher_key)),
+        expected_role="publisher",
+    )
+    custodian = module.TrustRegistry.from_json(
+        _registry("custodian", "custodian-1", _public_key(custodian_key)),
+        expected_role="custodian",
+    )
+    proof = _proof(_claims(), publisher_key, custodian_key)
+    proof["schema_version"] = schema_version
+
+    verifier = _verifier(publisher, custodian)
+    with pytest.raises(module.TrustConfigurationError, match="schema version"):
+        getattr(verifier, verifier_method)(proof)
+
+
 @pytest.mark.parametrize("mutation", [
     "altered_claims",
     "publisher_signature",
