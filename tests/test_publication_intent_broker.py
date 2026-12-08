@@ -185,7 +185,16 @@ def test_broker_open_validation_uses_live_anchor_before_reservation():
         "authority": "sandbox",
         "candidate_checkpoint": {"sequence": 5},
     }
-    validator = make_anchor_advancement_validator(adapter)
+    validator = make_anchor_advancement_validator(
+        adapter,
+        s3_client=object(),
+        bucket="broker-trust-bucket",
+        checkpoint_key="candidate.json",
+        trusted_floor_key="trusted-floor.json",
+        store_id="store-1",
+        now=lambda: 1000.0,
+        max_future_skew_seconds=30.0,
+    )
     with pytest.raises(BrokerRequestError):
         dispatch_broker_request(
             adapter, "/v1/intents/open", payload, open_intent_validator=validator
