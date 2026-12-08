@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import io
 import json
+from pathlib import Path
 
 import pytest
+import yaml
 
 import stage2_sdk_ai.external_monotonic_anchor as external_monotonic_anchor
 import stage2_sdk_ai.publication_intent_broker as publication_intent_broker
@@ -204,3 +206,93 @@ def test_broker_rejects_future_trusted_floor_timestamp_beyond_clock_skew():
 
     with pytest.raises(publication_intent_broker.BrokerRequestError, match="too far in the future"):
         _validator(_FakeAdapter(current), s3)(payload)
+
+
+
+def test_broker_and_publisher_s3_policy_scopes_are_read_only_and_separated():
+    class CloudFormationLoader(yaml.SafeLoader):
+        pass
+
+    CloudFormationLoader.add_constructor(
+        "!Ref", lambda loader, node: loader.construct_scalar(node)
+    )
+    root = Path(__file__).parents[1] / "infra" / "monotonic-anchor"
+    runtime = yaml.load(
+        (root / "publication-intent-runtime-policy.yaml").read_text(encoding="utf-8"),
+        Loader=CloudFormationLoader,
+    )
+    publisher = yaml.load(
+        (root / "publication-intent-publisher-read-policy.yaml").read_text(
+            encoding="utf-8"
+        ),
+        Loader=CloudFormationLoader,
+    )
+    runtime_statements = runtime["Resources"]["PublicationIntentRuntimePolicy"][
+        "Properties"
+    ]["PolicyDocument"]["Statement"]
+    publisher_statements = publisher["Resources"][
+        "PublicationIntentPublisherReadPolicy"
+    ]["Properties"]["PolicyDocument"]["Statement"]
+
+    floor_read = next(
+        item for item in runtime_statements
+        if item["Sid"] == "BrokerReadTrustedFloorManifest"
+    )
+    candidate_read = next(
+        item for item in runtime_statements
+        if item["Sid"] == "BrokerReadPinnedCandidateVersion"
+    )
+    assert floor_read["Effect"] == "Allow"
+    assert floor_read["Action"] == ["s3:GetObject"]
+    assert floor_read["Resource"] == ["TrustedFloorObjectArn"]
+    assert candidate_read["Effect"] == "Allow"
+    assert candidate_read["Action"] == ["s3:GetObjectVersion"]
+    assert candidate_read["Resource"] == ["CandidateCheckpointObjectArn"]
+    assert not [
+        action
+        for statement in runtime_statements
+        for action in (
+            statement["Action"]
+            if isinstance(statement["Action"], list)
+            else [statement["Action"]]
+        )
+        if action.startswith("s3:") and statement["Effect"] != "Allow"
+    ]
+    assert {
+        action
+        for statement in runtime_statements
+        if statement["Effect"] == "Allow"
+        for action in (
+            statement["Action"]
+            if isinstance(statement["Action"], list)
+            else [statement["Action"]]
+        )
+        if action.startswith("s3:")
+    } == {"s3:GetObject", "s3:GetObjectVersion"}
+
+    publisher_s3_allows = [
+        action
+        for statement in publisher_statements
+        if statement["Effect"] == "Allow"
+        for action in (
+            statement["Action"]
+            if isinstance(statement["Action"], list)
+            else [statement["Action"]]
+        )
+        if action.startswith("s3:")
+    ]
+    assert publisher_s3_allows == []
+    object_deny = next(
+        item for item in publisher_statements
+        if item["Sid"] == "DenyPublisherTrustStoreMutation"
+    )
+    bucket_deny = next(
+        item for item in publisher_statements
+        if item["Sid"] == "DenyPublisherTrustBucketAdministration"
+    )
+    assert object_deny["Effect"] == "Deny"
+    assert set(object_deny["Resource"]) == {
+        "TrustedFloorObjectArn", "CandidateCheckpointObjectArn"
+    }
+    assert bucket_deny["Effect"] == "Deny"
+    assert bucket_deny["Resource"] == ["TrustedCheckpointBucketArn"]
