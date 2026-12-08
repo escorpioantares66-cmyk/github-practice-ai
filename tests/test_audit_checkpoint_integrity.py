@@ -409,6 +409,37 @@ def test_main_checkpoint_rejects_future_publication_timestamp(main_audit):
             max_unanchored_suffix=0,
         )
 
+def test_main_checkpoint_accepts_only_configured_future_clock_skew(main_audit):
+    checkpoint = audit_checkpoint_integrity.create_checkpoint_envelope(
+        audit_checkpoint_integrity.MAIN_AUTHORITY, MAIN_STORE_ID, created_at=200.0
+    )
+    accepted = audit_checkpoint_integrity.verify_checkpoint_with_policy(
+        checkpoint,
+        authority=audit_checkpoint_integrity.MAIN_AUTHORITY,
+        store_id=MAIN_STORE_ID,
+        trusted_floor=_trusted_floor(checkpoint),
+        now=199.0,
+        max_age_seconds=10.0,
+        max_unanchored_suffix=0,
+        max_future_skew_seconds=1.0,
+    )
+    assert accepted["policy_accepted"] is True
+    assert accepted["freshness_age_seconds"] == 0.0
+    assert accepted["max_future_skew_seconds"] == 1.0
+
+    with pytest.raises(audit_checkpoint_integrity.AuditCheckpointPolicyError):
+        audit_checkpoint_integrity.verify_checkpoint_with_policy(
+            checkpoint,
+            authority=audit_checkpoint_integrity.MAIN_AUTHORITY,
+            store_id=MAIN_STORE_ID,
+            trusted_floor=_trusted_floor(checkpoint),
+            now=199.0,
+            max_age_seconds=10.0,
+            max_unanchored_suffix=0,
+            max_future_skew_seconds=61.0,
+        )
+
+
 def test_missing_checkpoint_or_trusted_floor_requires_operator_recovery(main_audit):
     checkpoint = audit_checkpoint_integrity.create_checkpoint_envelope(
         audit_checkpoint_integrity.MAIN_AUTHORITY, MAIN_STORE_ID, created_at=100.0
