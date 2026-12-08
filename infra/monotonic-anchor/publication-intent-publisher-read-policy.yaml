@@ -20,6 +20,10 @@ Parameters:
     Type: String
     Description: Exact S3 object ARN for the versioned candidate checkpoint
     AllowedPattern: "^arn:[^:]+:s3:::[^*?]+$"
+  TrustedCheckpointBucketArn:
+    Type: String
+    Description: Exact ARN of the independently administered checkpoint bucket
+    AllowedPattern: "^arn:[^:]+:s3:::[^/*?]+$"
 Resources:
   PublicationIntentPublisherReadPolicy:
     Type: AWS::IAM::ManagedPolicy
@@ -57,13 +61,27 @@ Resources:
               - s3:DeleteObject
               - s3:DeleteObjectVersion
               - s3:PutObjectAcl
+              - s3:PutObjectVersionAcl
               - s3:PutObjectTagging
+              - s3:PutObjectVersionTagging
               - s3:DeleteObjectTagging
+              - s3:DeleteObjectVersionTagging
               - s3:PutObjectRetention
               - s3:PutObjectLegalHold
             Resource:
               - !Ref TrustedFloorObjectArn
               - !Ref CandidateCheckpointObjectArn
+          - Sid: DenyPublisherTrustBucketAdministration
+            Effect: Deny
+            Action:
+              - s3:DeleteBucket
+              - s3:PutBucketPolicy
+              - s3:DeleteBucketPolicy
+              - s3:PutBucketVersioning
+              - s3:PutLifecycleConfiguration
+              - s3:PutBucketObjectLockConfiguration
+            Resource:
+              - !Ref TrustedCheckpointBucketArn
           - Sid: DenyPublisherBrokerRoleAssumption
             Effect: Deny
             Action:
