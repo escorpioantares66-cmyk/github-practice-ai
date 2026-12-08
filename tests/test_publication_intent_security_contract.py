@@ -111,7 +111,10 @@ def test_native_verifier_accepts_two_independent_signatures_over_same_claims():
     claims = _claims()
     proof = _proof(claims, publisher_key, custodian_key)
 
-    assert _verifier(publisher, custodian).verify(
+    verifier = _verifier(publisher, custodian)
+    assert verifier.verify_publisher(proof) is True
+    assert verifier.verify_custodian(proof) is True
+    assert verifier.verify(
         proof,
         expected_claims={
             "action": "commit",
