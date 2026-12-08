@@ -309,8 +309,15 @@ def test_broker_and_publisher_s3_policy_scopes_are_read_only_and_separated():
     assert set(object_deny["Resource"]) == {
         "TrustedFloorObjectArn", "CandidateCheckpointObjectArn"
     }
+    assert {
+        "s3:PutObject", "s3:DeleteObject", "s3:DeleteObjectVersion"
+    }.issubset(set(object_deny["Action"]))
     assert bucket_deny["Effect"] == "Deny"
     assert bucket_deny["Resource"] == ["TrustedCheckpointBucketArn"]
+    assert {
+        "s3:PutBucketPolicy", "s3:PutBucketVersioning",
+        "s3:PutLifecycleConfiguration", "s3:PutBucketObjectLockConfiguration",
+    }.issubset(set(bucket_deny["Action"]))
     operator_deny = next(
         item for item in publisher_statements
         if item["Sid"] == "DenyPublisherTrustStoreOperatorAccess"
