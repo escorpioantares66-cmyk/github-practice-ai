@@ -195,7 +195,7 @@ def test_production_server_commits_only_with_real_signatures(
     tmp_path, monkeypatch
 ):
     """mTLS request -> scope check -> S3 validator -> adapter -> native verifiers."""
-    current, floor, candidate, payload = _scenario()
+    _current, floor, candidate, payload = _scenario()
     store_id = payload["store_id"]
     dynamo = DeterministicDynamo()
     anchor_key = ("anchor", (("store_id", store_id),))
