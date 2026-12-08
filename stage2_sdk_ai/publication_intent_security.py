@@ -46,6 +46,11 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
+def _is_schema_v1(value: Any) -> bool:
+    """Accept only the JSON integer 1, never bool, float, or string aliases."""
+    return type(value) is int and value == 1
+
+
 def _canonical(value: Any) -> bytes:
     try:
         return json.dumps(
@@ -130,8 +135,7 @@ class TrustRegistry:
         if (
             not isinstance(parsed, dict)
             or set(parsed) != {"schema_version", "role", "keys"}
-            or parsed["schema_version"] != 1
-            or isinstance(parsed["schema_version"], bool)
+            or not _is_schema_v1(parsed["schema_version"])
             or parsed["role"] != expected_role
             or not isinstance(parsed["keys"], list)
             or not parsed["keys"]
@@ -239,8 +243,7 @@ class Ed25519TransitionProofVerifier:
         if not isinstance(proof, dict) or set(proof) != _PROOF_FIELDS:
             raise TrustConfigurationError("transition proof envelope schema is invalid")
         if (
-            proof["schema_version"] != 1
-            or isinstance(proof["schema_version"], bool)
+            not _is_schema_v1(proof["schema_version"])
         ):
             raise TrustConfigurationError("transition proof schema version is unsupported")
         claims = proof.get("claims")
