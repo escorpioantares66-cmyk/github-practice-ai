@@ -280,11 +280,11 @@ def test_audit_mount_read_only_detection_uses_most_specific_mount(tmp_path):
     audit_dir = tmp_path / "audit dir"
     audit_dir.mkdir()
     mountinfo = tmp_path / "mountinfo"
-    parent = str(tmp_path.resolve()).replace(" ", "\\\\040")
-    child = str(audit_dir.resolve()).replace(" ", "\\\\040")
+    parent = str(tmp_path.resolve()).replace(" ", "\\040")
+    child = str(audit_dir.resolve()).replace(" ", "\\040")
     mountinfo.write_text(
-        f"36 25 0:32 / {parent} ro,nosuid,nodev - ext4 /dev/root rw\\n"
-        f"37 36 0:33 / {child} rw,nosuid,nodev - ext4 /dev/bind rw\\n",
+        f"36 25 0:32 / {parent} ro,nosuid,nodev - ext4 /dev/root rw" + chr(10)
+        + f"37 36 0:33 / {child} rw,nosuid,nodev - ext4 /dev/bind rw" + chr(10),
         encoding="utf-8",
     )
     assert module._is_read_only_mount(tmp_path, mountinfo_path=mountinfo) is True
@@ -302,21 +302,24 @@ def test_audit_mount_read_only_detection_fails_closed_when_mountinfo_unavailable
 
 def test_protected_table_policies_explicitly_deny_bulk_put_items():
     from pathlib import Path
-    import re
 
     root = Path(__file__).parents[1]
-    runtime = (root / "infra/monotonic-anchor/publication-intent-runtime-policy.yaml").read_text()
-    publisher = (root / "infra/monotonic-anchor/publication-intent-publisher-read-policy.yaml").read_text()
-    assert re.search(
-        r"Sid: DenyBatchBulkAndPartiQLMutation(?:(?!\\n          - Sid:).)*dynamodb:BulkPutItems",
-        runtime,
-        re.S,
-    )
-    assert re.search(
-        r"Sid: DenyPublisherProtectedTableWrites(?:(?!\\n          #|\\n          - Sid:).)*dynamodb:BulkPutItems",
-        publisher,
-        re.S,
-    )
+    runtime = (
+        root / "infra/monotonic-anchor/publication-intent-runtime-policy.yaml"
+    ).read_text(encoding="utf-8")
+    publisher = (
+        root / "infra/monotonic-anchor/publication-intent-publisher-read-policy.yaml"
+    ).read_text(encoding="utf-8")
+    runtime_deny = runtime.split(
+        "Sid: DenyBatchBulkAndPartiQLMutation", 1
+    )[1].split("Outputs:", 1)[0]
+    publisher_deny = publisher.split(
+        "Sid: DenyPublisherProtectedTableWrites", 1
+    )[1].split("# The publisher must not", 1)[0]
+    assert "Effect: Deny" in runtime_deny
+    assert "dynamodb:BulkPutItems" in runtime_deny
+    assert "Effect: Deny" in publisher_deny
+    assert "dynamodb:BulkPutItems" in publisher_deny
 
 
 def test_production_factory_rejects_missing_trust_or_scope_configuration_before_bind():
