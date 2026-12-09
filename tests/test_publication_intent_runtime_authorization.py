@@ -247,7 +247,7 @@ def test_production_factory_fails_before_bind_when_verifier_role_is_unavailable(
 
 
 
-def test_production_server_commits_only_with_real_signatures(
+def test_production_server_enforces_signed_lifecycle_transitions_over_mtls(
     tmp_path, monkeypatch
 ):
     """mTLS request -> scope check -> S3 validator -> adapter -> native verifiers."""
@@ -331,7 +331,7 @@ def test_production_server_commits_only_with_real_signatures(
         # The HTTP boundary rejects duplicate keys before dispatching any
         # lifecycle operation, even when the request has valid mTLS identity.
         duplicate_body = (
-            b'{"store_id":"s1","store_id":"s1","intent_id":"duplicate",'
+            b'{"store_id":"s1","store_id":"s1","intent_id":"intent-test",'
             b'"proof":{}}'
         )
         duplicate_request = urllib.request.Request(
