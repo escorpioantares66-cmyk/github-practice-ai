@@ -510,6 +510,24 @@ def create_production_broker_server_from_config(*, config: dict[str, Any]) -> An
     except Exception as exc:
         raise TrustConfigurationError("audit verifier role assumption is unavailable") from exc
 
+    try:
+        preflight = sts.assume_role(
+            RoleArn=config["audit_verifier_role_arn"],
+            RoleSessionName="f03-n3-audit-verifier-preflight",
+            ExternalId=config["audit_verifier_external_id"],
+        )
+        preflight_credentials = preflight["Credentials"]
+        if not all(
+            isinstance(preflight_credentials.get(name), str)
+            and preflight_credentials[name]
+            for name in ("AccessKeyId", "SecretAccessKey", "SessionToken")
+        ):
+            raise ValueError("assumed verifier credentials are incomplete")
+    except Exception as exc:
+        raise TrustConfigurationError(
+            "audit verifier role cannot be assumed before broker startup"
+        ) from exc
+
     def verify_audit_history(*, reserve_unanchored_events: int) -> dict[str, Any]:
         try:
             assumed = sts.assume_role(
