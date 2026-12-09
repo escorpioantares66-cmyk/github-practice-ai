@@ -189,6 +189,13 @@ def test_sandbox_s3_verifier_uses_shared_future_clock_skew(monkeypatch):
         anchor_store, "get_configured_anchor_store", lambda: FakeAnchorStore()
     )
     captured = {}
+    verified_history = []
+    monkeypatch.setattr(
+        integrity,
+        "verify_checkpoint",
+        lambda checkpoint, **kwargs: verified_history.append(checkpoint)
+        or {"valid": True},
+    )
     monkeypatch.setattr(
         integrity,
         "verify_checkpoint_with_policy",
@@ -213,6 +220,7 @@ def test_sandbox_s3_verifier_uses_shared_future_clock_skew(monkeypatch):
 
     assert result["external_anchor_verified"] is True
     assert result["anchor_advancement_verified"] is True
+    assert [item["sequence"] for item in verified_history] == [3, 4, 4, 5]
     assert captured["max_future_skew_seconds"] == 30.0
     assert s3.calls[1] == {
         "Bucket": "trust-bucket",
