@@ -106,7 +106,7 @@ def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            raise BrokerRequestError("trusted checkpoint contains duplicate JSON keys")
+            raise BrokerRequestError("request contains duplicate JSON keys")
         result[key] = value
     return result
 
@@ -592,7 +592,10 @@ def create_broker_server(
                 self._respond(413, {"error": "request body size invalid"})
                 return
             try:
-                payload = json.loads(self.rfile.read(int(raw_length)))
+                payload = json.loads(
+                    self.rfile.read(int(raw_length)),
+                    object_pairs_hook=_reject_duplicate_json_keys,
+                )
                 result = dispatch_broker_request(
                     adapter, self.path, payload,
                     scope_registry=scope_registry,
