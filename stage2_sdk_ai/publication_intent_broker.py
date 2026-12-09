@@ -126,6 +126,17 @@ def _request_content_length(headers: Any) -> int:
     return length
 
 
+def _read_exact_body(stream: Any, content_length: int) -> bytes:
+    """Read exactly the declared body length or reject the request."""
+    try:
+        body = stream.read(content_length)
+    except (OSError, TimeoutError) as exc:
+        raise BrokerRequestError("request body ended before Content-Length") from exc
+    if not isinstance(body, bytes) or len(body) != content_length:
+        raise BrokerRequestError("request body ended before Content-Length")
+    return body
+
+
 def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
@@ -629,12 +640,8 @@ def create_broker_server(
                 return
             try:
                 try:
-                    raw_body = self.rfile.read(content_length)
-                except (OSError, TimeoutError):
-                    self.close_connection = True
-                    self._respond(400, {"error": "incomplete request body"})
-                    return
-                if len(raw_body) != content_length:
+                    raw_body = _read_exact_body(self.rfile, content_length)
+                except BrokerRequestError:
                     self.close_connection = True
                     self._respond(400, {"error": "incomplete request body"})
                     return

@@ -136,7 +136,7 @@ The test suite must demonstrate:
 - unauthorized requests produce zero adapter mutation calls;
 - no request-supplied certificate identity or registry can override authenticated/configured values;
 - existing canonicalization, freshness, fencing, durable replay, and checkpoint validation regressions remain covered;
-- raw mTLS HTTP requests containing Transfer-Encoding, duplicate Content-Length, or truncated bodies are rejected before lifecycle dispatch.
+- raw mTLS HTTP requests containing Transfer-Encoding or duplicate Content-Length are rejected before lifecycle dispatch; a body-reader test rejects truncated bodies.
 
 ## 8. Evidence and non-claims
 

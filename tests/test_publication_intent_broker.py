@@ -1,6 +1,7 @@
 """Adversarial tests for the publication-intent broker boundary."""
 from __future__ import annotations
 
+from io import BytesIO
 import hashlib
 import socket
 import ssl
@@ -17,6 +18,7 @@ from cryptography.x509.oid import NameOID
 from stage2_sdk_ai.publication_intent_broker import (
     BrokerRequestError,
     PublicationIntentBrokerClient,
+    _read_exact_body,
     create_broker_server,
     dispatch_broker_request,
     make_anchor_advancement_validator,
@@ -352,16 +354,13 @@ def test_mtls_broker_accepts_pinned_client_and_rejects_other_valid_client(tmp_pa
         thread.join(timeout=2)
 
 
-@pytest.mark.parametrize("framing_headers,body", [
-    (b"Transfer-Encoding: chunked\r\n", b""),
-    (b"Transfer-Encoding: chunked\r\nContent-Length: 2\r\n", b""),
-    (b"Content-Length: 2\r\nContent-Length: 2\r\n", b""),
-    (b"Content-Length: 2\r\nContent-Length: 3\r\n", b""),
-    (b"Content-Length: 4\r\n", b"{}"),
+@pytest.mark.parametrize("framing_headers", [
+    b"Transfer-Encoding: chunked\r\n",
+    b"Transfer-Encoding: chunked\r\nContent-Length: 2\r\n",
+    b"Content-Length: 2\r\nContent-Length: 2\r\n",
+    b"Content-Length: 2\r\nContent-Length: 3\r\n",
 ])
-def test_mtls_broker_rejects_ambiguous_or_truncated_http_framing(
-    tmp_path, framing_headers, body
-):
+def test_mtls_broker_rejects_ambiguous_http_framing(tmp_path, framing_headers):
     pki = _pki(tmp_path)
     adapter = FakeAdapter()
     server = create_broker_server(
@@ -388,11 +387,8 @@ def test_mtls_broker_rejects_ambiguous_or_truncated_http_framing(
                     b"Content-Type: application/json\r\n"
                     + framing_headers
                     + b"Connection: close\r\n\r\n"
-                    + body
                 )
                 connection.sendall(request)
-                if body:
-                    connection.shutdown(socket.SHUT_WR)
                 response_line = connection.makefile("rb").readline()
         assert response_line.startswith(b"HTTP/1.0 400")
         assert adapter.calls == []
@@ -400,6 +396,11 @@ def test_mtls_broker_rejects_ambiguous_or_truncated_http_framing(
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_broker_rejects_truncated_body_before_dispatch():
+    with pytest.raises(BrokerRequestError, match="ended before Content-Length"):
+        _read_exact_body(BytesIO(b"{}"), 4)
 
 
 def test_broker_server_requires_client_cert_and_tls_12(tmp_path):

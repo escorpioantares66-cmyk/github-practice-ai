@@ -666,8 +666,9 @@ def test_broker_policy_grants_only_required_transaction_member_actions():
         "dynamodb:UpdateItem",
         "dynamodb:DeleteItem",
     ]
-    assert by_sid["DenyBatchAndPartiQLMutation"]["Action"] == [
+    assert by_sid["DenyBatchBulkAndPartiQLMutation"]["Action"] == [
         "dynamodb:BatchWriteItem",
+        "dynamodb:BulkPutItems",
         "dynamodb:PartiQLDelete",
         "dynamodb:PartiQLInsert",
         "dynamodb:PartiQLUpdate",
@@ -675,7 +676,7 @@ def test_broker_policy_grants_only_required_transaction_member_actions():
     for sid in (
         "DenyNonTransactionalItemMutation",
         "DenyUnsupportedItemMutationActions",
-        "DenyBatchAndPartiQLMutation",
+        "DenyBatchBulkAndPartiQLMutation",
     ):
         assert by_sid[sid]["Effect"] == "Deny"
         assert by_sid[sid]["Resource"] == table_resources
@@ -761,6 +762,7 @@ def test_publisher_policy_is_read_only_and_denies_transaction_members():
         "dynamodb:UpdateItem",
         "dynamodb:DeleteItem",
         "dynamodb:BatchWriteItem",
+        "dynamodb:BulkPutItems",
         "dynamodb:PartiQLDelete",
         "dynamodb:PartiQLInsert",
         "dynamodb:PartiQLUpdate",

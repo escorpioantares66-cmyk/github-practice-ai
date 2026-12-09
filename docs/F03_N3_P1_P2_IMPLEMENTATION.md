@@ -90,7 +90,7 @@ A shared host, shared privileged runtime identity, shared secret mount, exposed 
 `tests/test_publication_intent_broker.py` covers:
 - Fixed lifecycle dispatch and rejection of a raw transaction endpoint.
 - Exact request schema enforcement, including extra-field and invalid-generation rejection.
-- Raw mTLS tests reject Transfer-Encoding, duplicate Content-Length (including identical duplicates), and truncated bodies before dispatch.
+- Raw mTLS tests reject Transfer-Encoding and duplicate Content-Length (including identical duplicates); a body-reader regression test rejects truncated bodies before dispatch.
 - HTTPS-only client configuration.
 - Successful mutual-TLS request from a pinned client certificate.
 - Rejection of a different but otherwise CA-valid client certificate.
