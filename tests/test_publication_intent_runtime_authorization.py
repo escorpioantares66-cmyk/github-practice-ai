@@ -140,8 +140,28 @@ def _production_config(
     }
     for name, document in documents.items():
         (tmp_path / f"{name}.json").write_text(document)
+    audit_dir = tmp_path / "sandbox-approvals"
+    audit_dir.mkdir()
+    (audit_dir / "audit.jsonl").write_text("", encoding="utf-8")
+    monkeypatch.setenv("SANDBOX_APPROVALS_DIR", str(audit_dir))
+
+    class FakeSTS:
+        def __init__(self):
+            self.calls = []
+
+        def assume_role(self, **kwargs):
+            self.calls.append(kwargs)
+            return {"Credentials": {
+                "AccessKeyId": "ASIA_TEST",
+                "SecretAccessKey": "test-secret",
+                "SessionToken": "test-session",
+            }}
+
     clients = clients or {"dynamodb": object(), "s3": object()}
-    fake = types.SimpleNamespace(client=lambda service, region_name: clients[service])
+    clients.setdefault("sts", FakeSTS())
+    fake = types.SimpleNamespace(
+        client=lambda service, region_name=None, **kwargs: clients[service]
+    )
     monkeypatch.setitem(sys.modules, "boto3", fake)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -158,6 +178,10 @@ def _production_config(
         "checkpoint_bucket": "bucket", "checkpoint_key": "candidate.json",
         "trusted_floor_key": "trusted-floor.json", "store_id": store_id,
         "max_future_skew_seconds": 0,
+        "audit_verifier_role_arn": "arn:aws:iam::123456789012:role/AuditVerifier",
+        "audit_verifier_external_id": "independent-audit-verifier-test",
+        "audit_max_age_seconds": 3600,
+        "audit_max_unanchored_suffix": 0,
     }
 
 
@@ -205,9 +229,29 @@ def test_production_server_commits_only_with_real_signatures(
         "anchor_json": {"S": payload["expected_anchor_json"]},
     }
     keys = (Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate())
+    fake_s3 = _FakeS3(floor, candidate)
+    clients = {"dynamodb": dynamo, "s3": fake_s3}
     config = _production_config(
-        tmp_path, monkeypatch, keys=keys, store_id=store_id,
-        clients={"dynamodb": dynamo, "s3": _FakeS3(floor, candidate)},
+        tmp_path, monkeypatch, keys=keys, store_id=store_id, clients=clients,
+    )
+    audit_calls = []
+
+    def verify_audit(**kwargs):
+        audit_calls.append(kwargs)
+        return {
+            "valid": True,
+            "policy_accepted": True,
+            "external_anchor_verified": True,
+            "trusted_floor_verified": True,
+            "candidate_version_pinned": True,
+            "authority": "sandbox",
+            "store_id": store_id,
+            "unanchored_suffix": 0,
+        }
+
+    from stage2_sdk_ai import audit_checkpoint_store
+    monkeypatch.setattr(
+        audit_checkpoint_store, "verify_sandbox_audit_log_from_s3", verify_audit
     )
     server = security.create_production_broker_server_from_config(config=config)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -220,6 +264,18 @@ def test_production_server_commits_only_with_real_signatures(
             client_key_file=str(tmp_path / "client.key"),
         )
         reservation = client.open_intent(**payload)
+        assert len(audit_calls) == 1
+        audit_call = audit_calls[0]
+        assert audit_call["reserve_unanchored_events"] == 1
+        assert audit_call["store_id"] == store_id
+        assert audit_call["max_age_seconds"] == 3600
+        assert audit_call["max_unanchored_suffix"] == 0
+        assert audit_call["anchor_store"].client is dynamo
+        assert clients["sts"].calls == [{
+            "RoleArn": config["audit_verifier_role_arn"],
+            "RoleSessionName": "f03-n3-audit-verifier",
+            "ExternalId": config["audit_verifier_external_id"],
+        }]
         claims = {
             "action": "commit", "store_id": store_id,
             "intent_id": payload["intent_id"], "expected_generation": 1,
