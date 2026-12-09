@@ -151,7 +151,9 @@ def verify_sandbox_audit_log_from_s3(
 
     The verifier role is read-only. The candidate checkpoint and operator-
     accepted floor are separately retained S3 objects; this function never
-    creates, advances, repairs, or replaces either object.
+    creates, advances, repairs, or replaces either object. With proposed_anchor,
+    it verifies the S3 floor against that proposal and independently checks the
+    proposal's monotonic advance from the currently persisted anchor.
     """
     from . import audit_checkpoint_integrity as integrity
 
