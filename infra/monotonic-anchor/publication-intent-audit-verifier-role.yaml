@@ -3,10 +3,10 @@ Description: >
   Separately governed read-only identity used by the F-03 N3 publication broker
   to verify sandbox audit history, trusted S3 checkpoints, and the monotonic anchor.
 Parameters:
-  BrokerWorkloadPrincipalArn:
+  BrokerExecutionRoleArn:
     Type: String
     AllowedPattern: "^arn:[^:]+:iam::[0-9]{12}:role/.+$"
-    Description: Dedicated broker workload principal allowed to assume this verifier role.
+    Description: Exact broker execution role allowed to assume this verifier role.
   AuditVerifierExternalId:
     Type: String
     MinLength: 2
@@ -33,7 +33,7 @@ Resources:
           - Sid: TrustOnlyBrokerWorkloadWithExternalId
             Effect: Allow
             Principal:
-              AWS: !Ref BrokerWorkloadPrincipalArn
+              AWS: !Ref BrokerExecutionRoleArn
             Action: sts:AssumeRole
             Condition:
               StringEquals:
