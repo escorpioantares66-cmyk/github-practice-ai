@@ -452,7 +452,14 @@ def _is_read_only_mount(
             matches.append((len(mountpoint_text), "ro" in fields[5].split(",")))
         if not matches:
             return False
-        return max(matches, key=lambda item: item[0])[1]
+        most_specific_length = max(length for length, _read_only in matches)
+        # Stacked/over-mounted entries at the same path are ambiguous here.
+        # Fail closed if any equally-specific entry is writable.
+        return all(
+            read_only
+            for length, read_only in matches
+            if length == most_specific_length
+        )
     except (OSError, RuntimeError, ValueError):
         return False
 

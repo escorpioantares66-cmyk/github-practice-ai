@@ -148,6 +148,6 @@ The broker accepts a single bounded request body framed only by exactly one vali
 
 ## 10. Audit mount enforcement
 
-The production factory requires `SANDBOX_APPROVALS_DIR`, `audit.jsonl`, and `.audit.lock` each to resolve to Linux mounts whose most-specific entries in `/proc/self/mountinfo` are marked `ro`. Symlinked audit/lock files, missing/unreadable mount metadata, no matching mount, or any writable mount causes startup to fail before binding. The deployment must still declare the volume/bind mount read-only and isolate the broker's mount namespace, process, and host from publisher workloads. The runtime check cannot defend against a privileged host operator or a process able to remount the volume.
+The production factory requires `SANDBOX_APPROVALS_DIR`, `audit.jsonl`, and `.audit.lock` each to resolve to Linux mounts whose most-specific mount entries (including any stacked entries at the same path) in `/proc/self/mountinfo` are marked `ro`. Symlinked audit/lock files, missing/unreadable mount metadata, no matching mount, or any writable mount causes startup to fail before binding. The deployment must still declare the volume/bind mount read-only and isolate the broker's mount namespace, process, and host from publisher workloads. The runtime check cannot defend against a privileged host operator or a process able to remount the volume.
 
 This draft contract does not authorize AWS provisioning, IAM changes, live qualification, deployment, or merging.
