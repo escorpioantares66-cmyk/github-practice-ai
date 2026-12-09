@@ -298,7 +298,9 @@ def make_anchor_advancement_validator(
         try:
             audit_result = audit_history_verifier(reserve_unanchored_events=1)
         except Exception as exc:
-            raise IntentUnavailable("independent audit-history verification is unavailable") from exc
+            raise IntentUnavailable(
+                "independent audit-history verification is unavailable"
+            ) from exc
         if (
             not isinstance(audit_result, dict)
             or audit_result.get("valid") is not True
