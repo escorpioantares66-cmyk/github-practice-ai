@@ -528,7 +528,9 @@ def create_production_broker_server_from_config(*, config: dict[str, Any]) -> An
             "audit verifier role cannot be assumed before broker startup"
         ) from exc
 
-    def verify_audit_history(*, reserve_unanchored_events: int) -> dict[str, Any]:
+    def verify_audit_history(
+        *, proposed_anchor: dict[str, Any], reserve_unanchored_events: int
+    ) -> dict[str, Any]:
         try:
             assumed = sts.assume_role(
                 RoleArn=config["audit_verifier_role_arn"],
@@ -564,6 +566,7 @@ def create_production_broker_server_from_config(*, config: dict[str, Any]) -> An
                 max_unanchored_suffix=audit_max_suffix,
                 reserve_unanchored_events=reserve_unanchored_events,
                 anchor_store=read_only_anchor,
+                proposed_anchor=proposed_anchor,
             )
         except Exception as exc:
             raise TrustConfigurationError(
