@@ -170,7 +170,9 @@ def _production_config(
         })
         return clients[service]
 
-    fake = types.SimpleNamespace(client=make_client, client_calls=client_calls)
+    fake = types.SimpleNamespace(
+        client=make_client, client_calls=client_calls, clients=clients
+    )
     monkeypatch.setitem(sys.modules, "boto3", fake)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -220,6 +222,25 @@ def test_production_factory_fails_before_bind(tmp_path, monkeypatch):
     for candidate in broken:
         with pytest.raises((ValueError, RuntimeError)):
             security.create_production_broker_server_from_config(config=candidate)
+    assert bound == []
+
+
+def test_production_factory_fails_before_bind_when_verifier_role_is_unavailable(
+    tmp_path, monkeypatch
+):
+    config = _production_config(tmp_path, monkeypatch)
+    fake = sys.modules["boto3"]
+
+    def deny_assume_role(**kwargs):
+        raise PermissionError("not authorized")
+
+    fake.clients["sts"].assume_role = deny_assume_role
+    bound = []
+    monkeypatch.setattr(
+        broker.ThreadingHTTPServer, "server_bind", lambda self: bound.append(self)
+    )
+    with pytest.raises(security.TrustConfigurationError, match="cannot be assumed"):
+        security.create_production_broker_server_from_config(config=config)
     assert bound == []
 
 
