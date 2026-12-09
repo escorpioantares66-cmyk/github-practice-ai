@@ -272,6 +272,7 @@ def test_production_server_commits_only_with_real_signatures(
             "valid": True,
             "policy_accepted": True,
             "external_anchor_verified": True,
+            "anchor_advancement_verified": True,
             "trusted_floor_verified": True,
             "candidate_version_pinned": True,
             "authority": "sandbox",
@@ -297,6 +298,7 @@ def test_production_server_commits_only_with_real_signatures(
         assert len(audit_calls) == 1
         audit_call = audit_calls[0]
         assert audit_call["reserve_unanchored_events"] == 1
+        assert audit_call["proposed_anchor"] == payload["proposed_anchor"]
         assert audit_call["store_id"] == store_id
         assert audit_call["max_age_seconds"] == 3600
         assert audit_call["max_unanchored_suffix"] == 0
