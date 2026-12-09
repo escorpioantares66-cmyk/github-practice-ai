@@ -328,6 +328,9 @@ def test_audit_verifier_role_is_separate_and_read_only():
     CloudFormationLoader.add_constructor(
         "!Ref", lambda loader, node: loader.construct_scalar(node)
     )
+    CloudFormationLoader.add_constructor(
+        "!GetAtt", lambda loader, node: loader.construct_scalar(node)
+    )
     root = Path(__file__).parents[1] / "infra" / "monotonic-anchor"
     verifier = yaml.load(
         (root / "publication-intent-audit-verifier-role.yaml").read_text(
@@ -338,7 +341,7 @@ def test_audit_verifier_role_is_separate_and_read_only():
     role = verifier["Resources"]["PublicationIntentAuditVerifierRole"]["Properties"]
     trust = role["AssumeRolePolicyDocument"]["Statement"]
     assert len(trust) == 1
-    assert trust[0]["Principal"]["AWS"] == "BrokerWorkloadPrincipalArn"
+    assert trust[0]["Principal"]["AWS"] == "BrokerExecutionRoleArn"
     assert trust[0]["Action"] == "sts:AssumeRole"
     assert trust[0]["Condition"]["StringEquals"]["sts:ExternalId"] == (
         "AuditVerifierExternalId"
