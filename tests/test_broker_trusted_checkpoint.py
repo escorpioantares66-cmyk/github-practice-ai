@@ -320,6 +320,67 @@ def test_broker_rejects_future_trusted_floor_timestamp_beyond_clock_skew():
 
 
 
+
+def test_audit_verifier_role_is_separate_and_read_only():
+    class CloudFormationLoader(yaml.SafeLoader):
+        pass
+
+    CloudFormationLoader.add_constructor(
+        "!Ref", lambda loader, node: loader.construct_scalar(node)
+    )
+    root = Path(__file__).parents[1] / "infra" / "monotonic-anchor"
+    verifier = yaml.load(
+        (root / "publication-intent-audit-verifier-role.yaml").read_text(
+            encoding="utf-8"
+        ),
+        Loader=CloudFormationLoader,
+    )
+    role = verifier["Resources"]["PublicationIntentAuditVerifierRole"]["Properties"]
+    trust = role["AssumeRolePolicyDocument"]["Statement"]
+    assert len(trust) == 1
+    assert trust[0]["Principal"]["AWS"] == "BrokerWorkloadPrincipalArn"
+    assert trust[0]["Action"] == "sts:AssumeRole"
+    assert trust[0]["Condition"]["StringEquals"]["sts:ExternalId"] == (
+        "AuditVerifierExternalId"
+    )
+    statements = role["Policies"][0]["PolicyDocument"]["Statement"]
+    allowed = {
+        (action, resource)
+        for statement in statements
+        for action in (
+            statement["Action"]
+            if isinstance(statement["Action"], list)
+            else [statement["Action"]]
+        )
+        for resource in (
+            statement["Resource"]
+            if isinstance(statement["Resource"], list)
+            else [statement["Resource"]]
+        )
+    }
+    assert allowed == {
+        ("s3:GetObject", "TrustedFloorObjectArn"),
+        ("s3:GetObjectVersion", "CandidateCheckpointObjectArn"),
+        ("dynamodb:GetItem", "AnchorTableArn"),
+    }
+
+    broker_role = yaml.load(
+        (root / "publication-intent-broker-role.yaml").read_text(
+            encoding="utf-8"
+        ),
+        Loader=CloudFormationLoader,
+    )
+    broker_statements = broker_role["Resources"]["PublicationIntentBrokerRole"][
+        "Properties"
+    ]["Policies"][0]["PolicyDocument"]["Statement"]
+    assert broker_statements == [{
+        "Sid": "AssumeReadOnlyAuditVerifier",
+        "Effect": "Allow",
+        "Action": ["sts:AssumeRole"],
+        "Resource": ["AuditVerifierRoleArn"],
+    }]
+
+
 def test_broker_and_publisher_s3_policy_scopes_are_read_only_and_separated():
     class CloudFormationLoader(yaml.SafeLoader):
         pass
