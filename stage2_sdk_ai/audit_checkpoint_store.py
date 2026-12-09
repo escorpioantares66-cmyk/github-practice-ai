@@ -144,6 +144,7 @@ def verify_sandbox_audit_log_from_s3(
     max_future_skew_seconds: float | None = None,
     max_unanchored_suffix: int | None = None,
     reserve_unanchored_events: int = 0,
+    anchor_store: Any | None = None,
 ) -> dict[str, Any]:
     """Enforce the sandbox audit's independent S3 checkpoint and trusted floor.
 
@@ -241,8 +242,8 @@ def verify_sandbox_audit_log_from_s3(
         # strongly consistent read from the separately governed DynamoDB table.
         from .dynamodb_monotonic_anchor import get_configured_anchor_store
         from .external_monotonic_anchor import validate_floor_against_anchor
-        anchor_store = get_configured_anchor_store()
-        external_anchor = anchor_store.read(store_id=trusted_store_id)
+        verifier_anchor_store = anchor_store or get_configured_anchor_store()
+        external_anchor = verifier_anchor_store.read(store_id=trusted_store_id)
         floor = validate_floor_against_anchor(
             floor, external_anchor,
             authority=integrity.SANDBOX_AUTHORITY,
