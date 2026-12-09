@@ -3,6 +3,10 @@ Description: >-
   Broker execution role trust boundary. The trusted workload principal must be
   a separately governed broker workload identity, never the publisher role.
 Parameters:
+  BrokerExecutionRoleName:
+    Type: String
+    AllowedPattern: "^[A-Za-z0-9+=,.@_-]{1,64}$"
+    Description: Stable role name used to precompute the verifier trust principal ARN
   BrokerWorkloadPrincipalArn:
     Type: String
     Description: Exact IAM role ARN of the separately isolated broker workload identity
@@ -23,6 +27,7 @@ Resources:
   PublicationIntentBrokerRole:
     Type: AWS::IAM::Role
     Properties:
+      RoleName: !Ref BrokerExecutionRoleName
       Description: Dedicated execution role for the isolated publication-intent broker workload.
       MaxSessionDuration: 3600
       AssumeRolePolicyDocument:
