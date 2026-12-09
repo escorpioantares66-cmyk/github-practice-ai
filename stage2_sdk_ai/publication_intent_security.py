@@ -463,6 +463,7 @@ def create_production_broker_server_from_config(*, config: dict[str, Any]) -> An
         not audit_dir or not Path(audit_dir).is_absolute()
         or not Path(audit_dir).is_dir()
         or not (Path(audit_dir) / "audit.jsonl").is_file()
+        or not (Path(audit_dir) / ".audit.lock").is_file()
     ):
         raise TrustConfigurationError(
             "a read-only mounted SANDBOX_APPROVALS_DIR with audit.jsonl is required"
