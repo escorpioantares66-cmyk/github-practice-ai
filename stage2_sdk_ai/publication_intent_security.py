@@ -414,6 +414,49 @@ _PRODUCTION_SETTINGS = _STRING_SETTINGS | {
 }
 
 
+def _decode_mountinfo_field(value: str) -> str:
+    """Decode the octal escapes used for paths in Linux mountinfo."""
+    return re.sub(
+        r"\\([0-7]{3})",
+        lambda match: chr(int(match.group(1), 8)),
+        value,
+    )
+
+
+def _is_read_only_mount(
+    path: str | Path, *, mountinfo_path: str | Path = "/proc/self/mountinfo"
+) -> bool:
+    """Fail closed unless the most-specific Linux mount containing path is ro.
+
+    This checks the current mount namespace's per-mount options. It is a
+    startup guard, not proof of host isolation or protection from a privileged
+    process that can change mount state.
+    """
+    try:
+        target = Path(path).resolve(strict=True)
+        mountinfo = Path(mountinfo_path).read_text(encoding="utf-8")
+        matches: list[tuple[int, bool]] = []
+        for line in mountinfo.splitlines():
+            before_separator, separator, _after_separator = line.partition(" - ")
+            fields = before_separator.split()
+            if not separator or len(fields) < 6:
+                continue
+            mountpoint = Path(_decode_mountinfo_field(fields[4])).resolve()
+            mountpoint_text = str(mountpoint)
+            target_text = str(target)
+            try:
+                if os.path.commonpath((mountpoint_text, target_text)) != mountpoint_text:
+                    continue
+            except ValueError:
+                continue
+            matches.append((len(mountpoint_text), "ro" in fields[5].split(",")))
+        if not matches:
+            return False
+        return max(matches, key=lambda item: item[0])[1]
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def create_production_broker_server_from_config(*, config: dict[str, Any]) -> Any:
     """The single production composition path; returns a bound, not yet serving, server.
 
@@ -464,6 +507,7 @@ def create_production_broker_server_from_config(*, config: dict[str, Any]) -> An
         or not Path(audit_dir).is_dir()
         or not (Path(audit_dir) / "audit.jsonl").is_file()
         or not (Path(audit_dir) / ".audit.lock").is_file()
+        or not _is_read_only_mount(audit_dir)
     ):
         raise TrustConfigurationError(
             "a read-only mounted SANDBOX_APPROVALS_DIR with audit.jsonl is required"

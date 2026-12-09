@@ -149,6 +149,9 @@ def _production_config(
     (audit_dir / "audit.jsonl").chmod(0o600)
     (audit_dir / ".audit.lock").chmod(0o600)
     monkeypatch.setenv("SANDBOX_APPROVALS_DIR", str(audit_dir))
+    # Other composition tests isolate AWS/TLS behavior from mount parsing;
+    # dedicated tests exercise the actual mountinfo enforcement.
+    monkeypatch.setattr(security, "_is_read_only_mount", lambda _path: True)
 
     class FakeSTS:
         def __init__(self):
@@ -225,6 +228,13 @@ def test_production_factory_fails_before_bind(tmp_path, monkeypatch):
         with pytest.raises((ValueError, RuntimeError)):
             security.create_production_broker_server_from_config(config=candidate)
     assert bound == []
+
+
+def test_production_factory_rejects_writable_audit_mount_before_bind(tmp_path, monkeypatch):
+    config = _production_config(tmp_path, monkeypatch)
+    monkeypatch.setattr(security, "_is_read_only_mount", lambda _path: False)
+    with pytest.raises(security.TrustConfigurationError, match="read-only mounted"):
+        security.create_production_broker_server_from_config(config=config)
 
 
 def test_production_factory_fails_before_bind_when_verifier_role_is_unavailable(

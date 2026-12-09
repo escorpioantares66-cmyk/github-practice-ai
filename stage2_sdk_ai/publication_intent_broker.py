@@ -102,6 +102,24 @@ def _validate_payload(path: str, payload: Any) -> dict[str, Any]:
     return payload
 
 
+def _request_content_length(headers: Any) -> int:
+    """Return one unambiguous bounded Content-Length; reject transfer coding."""
+    if headers.get_all("Transfer-Encoding", []):
+        raise BrokerRequestError("Transfer-Encoding is not supported")
+    lengths = headers.get_all("Content-Length", [])
+    if len(lengths) != 1:
+        raise BrokerRequestError("exactly one Content-Length header is required")
+    raw_length = lengths[0]
+    if not isinstance(raw_length, str) or not raw_length.isascii() or not raw_length.isdecimal():
+        raise BrokerRequestError("Content-Length must be an ASCII decimal integer")
+    length = int(raw_length)
+    if length < 1:
+        raise BrokerRequestError("Content-Length must be positive")
+    if length > _MAX_BODY_BYTES:
+        raise OverflowError("request body exceeds the broker limit")
+    return length
+
+
 def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
@@ -496,7 +514,13 @@ def create_broker_server(
     connection_timeout_seconds: float = _SOCKET_TIMEOUT_SECONDS,
     max_connections: int = _MAX_CONNECTIONS,
 ) -> ThreadingHTTPServer:
-    """Create an mTLS-only server with per-certificate authority/store scopes."""
+    """Create a low-level mTLS server for tests and controlled composition only.
+
+    Production workloads must use
+    publication_intent_security.create_production_broker_server_from_config.
+    This constructor accepts an arbitrary validator callback and is not a
+    supported production entry point.
+    """
     if not callable(open_intent_validator):
         raise BrokerRequestError("independent open-intent validator is required")
     if (isinstance(connection_timeout_seconds, bool)
@@ -587,13 +611,24 @@ def create_broker_server(
             if self.headers.get_content_type() != "application/json":
                 self._respond(415, {"error": "application/json required"})
                 return
-            raw_length = self.headers.get("Content-Length", "")
-            if not raw_length.isdigit() or int(raw_length) < 1 or int(raw_length) > _MAX_BODY_BYTES:
+            try:
+                content_length = _request_content_length(self.headers)
+            except OverflowError:
+                self.close_connection = True
                 self._respond(413, {"error": "request body size invalid"})
                 return
+            except BrokerRequestError:
+                self.close_connection = True
+                self._respond(400, {"error": "ambiguous or invalid HTTP framing"})
+                return
             try:
+                raw_body = self.rfile.read(content_length)
+                if len(raw_body) != content_length:
+                    self.close_connection = True
+                    self._respond(400, {"error": "incomplete request body"})
+                    return
                 payload = json.loads(
-                    self.rfile.read(int(raw_length)),
+                    raw_body,
                     object_pairs_hook=_reject_duplicate_json_keys,
                 )
                 result = dispatch_broker_request(

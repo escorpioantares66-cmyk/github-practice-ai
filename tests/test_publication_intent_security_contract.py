@@ -275,6 +275,50 @@ def test_certificate_scope_registry_requires_exact_authority_store_pair():
         )
 
 
+def test_audit_mount_read_only_detection_uses_most_specific_mount(tmp_path):
+    module = _security_module()
+    audit_dir = tmp_path / "audit dir"
+    audit_dir.mkdir()
+    mountinfo = tmp_path / "mountinfo"
+    parent = str(tmp_path.resolve()).replace(" ", "\\\\040")
+    child = str(audit_dir.resolve()).replace(" ", "\\\\040")
+    mountinfo.write_text(
+        f"36 25 0:32 / {parent} ro,nosuid,nodev - ext4 /dev/root rw\\n"
+        f"37 36 0:33 / {child} rw,nosuid,nodev - ext4 /dev/bind rw\\n",
+        encoding="utf-8",
+    )
+    assert module._is_read_only_mount(tmp_path, mountinfo_path=mountinfo) is True
+    assert module._is_read_only_mount(audit_dir, mountinfo_path=mountinfo) is False
+
+
+def test_audit_mount_read_only_detection_fails_closed_when_mountinfo_unavailable(tmp_path):
+    module = _security_module()
+    audit_dir = tmp_path / "audit"
+    audit_dir.mkdir()
+    assert module._is_read_only_mount(
+        audit_dir, mountinfo_path=tmp_path / "missing-mountinfo"
+    ) is False
+
+
+def test_protected_table_policies_explicitly_deny_bulk_put_items():
+    from pathlib import Path
+    import re
+
+    root = Path(__file__).parents[1]
+    runtime = (root / "infra/monotonic-anchor/publication-intent-runtime-policy.yaml").read_text()
+    publisher = (root / "infra/monotonic-anchor/publication-intent-publisher-read-policy.yaml").read_text()
+    assert re.search(
+        r"Sid: DenyBatchBulkAndPartiQLMutation(?:(?!\\n          - Sid:).)*dynamodb:BulkPutItems",
+        runtime,
+        re.S,
+    )
+    assert re.search(
+        r"Sid: DenyPublisherProtectedTableWrites(?:(?!\\n          #|\\n          - Sid:).)*dynamodb:BulkPutItems",
+        publisher,
+        re.S,
+    )
+
+
 def test_production_factory_rejects_missing_trust_or_scope_configuration_before_bind():
     module = _security_module()
     with pytest.raises((ValueError, RuntimeError)):

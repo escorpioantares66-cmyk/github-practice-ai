@@ -50,6 +50,7 @@ Resources:
               - dynamodb:UpdateItem
               - dynamodb:DeleteItem
               - dynamodb:BatchWriteItem
+              - dynamodb:BulkPutItems
               - dynamodb:PartiQLDelete
               - dynamodb:PartiQLInsert
               - dynamodb:PartiQLUpdate

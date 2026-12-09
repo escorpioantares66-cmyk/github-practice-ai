@@ -352,6 +352,48 @@ def test_mtls_broker_accepts_pinned_client_and_rejects_other_valid_client(tmp_pa
         thread.join(timeout=2)
 
 
+@pytest.mark.parametrize("framing_headers", [
+    b"Transfer-Encoding: chunked\\r\\n",
+    b"Transfer-Encoding: chunked\\r\\nContent-Length: 2\\r\\n",
+    b"Content-Length: 2\\r\\nContent-Length: 2\\r\\n",
+    b"Content-Length: 2\\r\\nContent-Length: 3\\r\\n",
+])
+def test_mtls_broker_rejects_ambiguous_http_framing(tmp_path, framing_headers):
+    pki = _pki(tmp_path)
+    adapter = FakeAdapter()
+    server = create_broker_server(
+        adapter, host="127.0.0.1", port=0,
+        server_cert_file=str(pki["server_cert"]),
+        server_key_file=str(pki["server_key"]),
+        client_ca_file=str(pki["ca"]),
+        scope_registry=_scopes(pki["client_pin"]),
+        open_intent_validator=lambda _: True,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    _, port = server.server_address
+    context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cafile=str(pki["ca"]))
+    context.load_cert_chain(certfile=str(pki["client_cert"]), keyfile=str(pki["client_key"]))
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=2) as raw:
+            with context.wrap_socket(raw, server_hostname="localhost") as connection:
+                request = (
+                    b"POST /v1/intents/commit HTTP/1.1\\r\\n"
+                    b"Host: localhost\\r\\n"
+                    b"Content-Type: application/json\\r\\n"
+                    + framing_headers
+                    + b"Connection: close\\r\\n\\r\\n"
+                )
+                connection.sendall(request)
+                response = connection.recv(4096)
+        assert response.splitlines()[0].startswith(b"HTTP/1.0 400")
+        assert adapter.calls == []
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_broker_server_requires_client_cert_and_tls_12(tmp_path):
     pki = _pki(tmp_path)
     server = create_broker_server(

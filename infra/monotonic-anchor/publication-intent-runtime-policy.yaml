@@ -88,10 +88,11 @@ Resources:
             Resource:
               - !Ref AnchorTableArn
               - !Ref IntentTableArn
-          - Sid: DenyBatchAndPartiQLMutation
+          - Sid: DenyBatchBulkAndPartiQLMutation
             Effect: Deny
             Action:
               - dynamodb:BatchWriteItem
+              - dynamodb:BulkPutItems
               - dynamodb:PartiQLDelete
               - dynamodb:PartiQLInsert
               - dynamodb:PartiQLUpdate
