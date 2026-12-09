@@ -245,7 +245,7 @@ def verify_sandbox_audit_log_from_s3(
         # strongly consistent read from the separately governed DynamoDB table.
         from .dynamodb_monotonic_anchor import get_configured_anchor_store
         from .external_monotonic_anchor import (
-            validate_advancement_metadata,
+            validate_advancement,
             validate_floor_against_anchor,
         )
         verifier_anchor_store = anchor_store or get_configured_anchor_store()
@@ -285,7 +285,7 @@ def verify_sandbox_audit_log_from_s3(
             store_id=trusted_store_id,
         )
         if proposed_anchor is not None:
-            validate_advancement_metadata(
+            validate_advancement(
                 external_anchor,
                 proposed_anchor,
                 authority=integrity.SANDBOX_AUTHORITY,
