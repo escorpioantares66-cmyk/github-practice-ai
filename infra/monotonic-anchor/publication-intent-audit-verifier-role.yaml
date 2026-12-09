@@ -1,0 +1,72 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Separately governed read-only identity used by the F-03 N3 publication broker
+  to verify sandbox audit history, trusted S3 checkpoints, and the monotonic anchor.
+Parameters:
+  AuditVerifierRoleName:
+    Type: String
+    AllowedPattern: "^[A-Za-z0-9+=,.@_-]{1,64}$"
+    Description: Stable role name whose ARN is passed to the broker role policy
+  BrokerExecutionRoleArn:
+    Type: String
+    AllowedPattern: "^arn:[^:]+:iam::[0-9]{12}:role/.+$"
+    Description: Exact broker execution role allowed to assume this verifier role.
+  AuditVerifierExternalId:
+    Type: String
+    MinLength: 2
+    MaxLength: 1224
+    NoEcho: true
+    Description: Independently generated external ID configured only in the broker workload.
+  AnchorTableArn:
+    Type: String
+    AllowedPattern: "^arn:[^:]+:dynamodb:[^:]+:[0-9]{12}:table/.+$"
+  TrustedFloorObjectArn:
+    Type: String
+    AllowedPattern: "^arn:[^:]+:s3:::[^/]+/.+$"
+  CandidateCheckpointObjectArn:
+    Type: String
+    AllowedPattern: "^arn:[^:]+:s3:::[^/]+/.+$"
+Resources:
+  PublicationIntentAuditVerifierRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Ref AuditVerifierRoleName
+      Description: Read-only identity for independent sandbox audit-history verification.
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: TrustOnlyBrokerWorkloadWithExternalId
+            Effect: Allow
+            Principal:
+              AWS: !Ref BrokerExecutionRoleArn
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref AuditVerifierExternalId
+      Policies:
+        - PolicyName: ReadOnlyAuditHistoryVerification
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadTrustedFloor
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource:
+                  - !Ref TrustedFloorObjectArn
+              - Sid: ReadPinnedCandidateVersion
+                Effect: Allow
+                Action:
+                  - s3:GetObjectVersion
+                Resource:
+                  - !Ref CandidateCheckpointObjectArn
+              - Sid: ReadMonotonicAnchor
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                Resource:
+                  - !Ref AnchorTableArn
+Outputs:
+  AuditVerifierRoleArn:
+    Description: Configure this ARN as audit_verifier_role_arn in broker settings.
+    Value: !GetAtt PublicationIntentAuditVerifierRole.Arn

@@ -1,0 +1,60 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Broker execution role trust boundary. The trusted workload principal must be
+  a separately governed broker workload identity, never the publisher role.
+Parameters:
+  BrokerExecutionRoleName:
+    Type: String
+    AllowedPattern: "^[A-Za-z0-9+=,.@_-]{1,64}$"
+    Description: Stable role name used to precompute the verifier trust principal ARN
+  BrokerWorkloadPrincipalArn:
+    Type: String
+    Description: Exact IAM role ARN of the separately isolated broker workload identity
+    AllowedPattern: "^arn:[^:]+:iam::[0-9]{12}:role/.+$"
+  BrokerWorkloadExternalId:
+    Type: String
+    NoEcho: true
+    MinLength: 16
+    MaxLength: 128
+    Description: Unique external ID configured only in the broker workload
+  BrokerRuntimePolicyArn:
+    Type: String
+    Description: ARN of the broker-only transaction-scoped policy from the runtime policy template
+  AuditVerifierRoleArn:
+    Type: String
+    Description: Exact ARN output by publication-intent-audit-verifier-role.yaml
+Resources:
+  PublicationIntentBrokerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Ref BrokerExecutionRoleName
+      Description: Dedicated execution role for the isolated publication-intent broker workload.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: TrustOnlyDedicatedBrokerWorkload
+            Effect: Allow
+            Principal:
+              AWS: !Ref BrokerWorkloadPrincipalArn
+            Action:
+              - sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref BrokerWorkloadExternalId
+      ManagedPolicyArns:
+        - !Ref BrokerRuntimePolicyArn
+      Policies:
+        - PolicyName: AssumeOnlyConfiguredAuditVerifierRole
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: AssumeReadOnlyAuditVerifier
+                Effect: Allow
+                Action:
+                  - sts:AssumeRole
+                Resource:
+                  - !Ref AuditVerifierRoleArn
+Outputs:
+  BrokerExecutionRoleArn:
+    Value: !GetAtt PublicationIntentBrokerRole.Arn

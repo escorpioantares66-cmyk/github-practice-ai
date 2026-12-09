@@ -13,6 +13,7 @@ dependencies = [
     "distro>=1.7.0",
     "jiter>=0.4.0,<1",
     "fastapi>=0.115",
+    "opentelemetry-api>=1.44.0,<1.46.0",
     "pydantic>=2.12",
     "cryptography>=44.0.0",
 ]
@@ -26,6 +27,7 @@ dev = [
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0",
     "ruff>=0.9.0",
+    "PyYAML>=6.0",
 ]
 termux = [
     "maturin>=1.0",

@@ -265,7 +265,7 @@ def _verify_checkpoint_set(
             }
             for envelope in envelopes
         ]
-        result = sandbox_approval.verify_audit_log(expected_checkpoints=expected)
+        result = sandbox_approval.verify_audit_log(expected_checkpoints=expected, read_only=True)
         current_sequence = result["events"]
 
     return [
@@ -412,6 +412,7 @@ def verify_checkpoint_with_policy(
     now: float,
     max_age_seconds: float,
     max_unanchored_suffix: int,
+    max_future_skew_seconds: float = 0.0,
     reserve_unanchored_events: int = 0,
     candidate_version_id: str | None = None,
 ) -> dict[str, Any]:
@@ -420,7 +421,8 @@ def verify_checkpoint_with_policy(
     The caller must load trusted_floor from storage independent of the
     application-writable checkpoint. No floor or checkpoint is created,
     advanced, repaired, or persisted here. All policy limits are explicit
-    inputs; this function deliberately chooses no production defaults.
+    inputs. Future clock skew defaults to zero (strict rejection) and is capped
+    at 60 seconds when explicitly allowed by a trusted caller.
     """
     _validate_identity(authority, store_id)
     if checkpoint is None or trusted_floor is None:
@@ -431,6 +433,13 @@ def verify_checkpoint_with_policy(
         raise AuditCheckpointPolicyError("policy evaluation time is invalid")
     if not _nonnegative_finite_number(max_age_seconds):
         raise AuditCheckpointPolicyError("maximum checkpoint age is invalid")
+    if (
+        not _nonnegative_finite_number(max_future_skew_seconds)
+        or max_future_skew_seconds > 60
+    ):
+        raise AuditCheckpointPolicyError(
+            "maximum future clock skew must be between 0 and 60 seconds"
+        )
     if (
         isinstance(max_unanchored_suffix, bool)
         or not isinstance(max_unanchored_suffix, int)
@@ -498,9 +507,9 @@ def verify_checkpoint_with_policy(
         raise AuditCheckpointRollbackError(
             "checkpoint publication time regressed behind the trusted floor"
         )
-    if envelope["created_at"] > now:
+    if envelope["created_at"] > now + max_future_skew_seconds:
         raise AuditCheckpointPolicyError(
-            "checkpoint publication time is in the future"
+            "checkpoint publication time is beyond the permitted future clock skew"
         )
 
     # The floor is an actual historical anchor, not merely a well-formed
@@ -520,7 +529,7 @@ def verify_checkpoint_with_policy(
     floor_verification, verification = _verify_checkpoint_set(
         [floor_envelope, envelope], authority=authority, store_id=store_id
     )
-    age_seconds = now - envelope["created_at"]
+    age_seconds = max(0.0, now - envelope["created_at"])
     if age_seconds > max_age_seconds:
         raise AuditCheckpointPolicyError("checkpoint is older than the permitted age")
     if (
@@ -537,6 +546,7 @@ def verify_checkpoint_with_policy(
         "policy_accepted": True,
         "freshness_age_seconds": age_seconds,
         "max_age_seconds": max_age_seconds,
+        "max_future_skew_seconds": max_future_skew_seconds,
         "max_unanchored_suffix": max_unanchored_suffix,
         "reserved_unanchored_events": reserve_unanchored_events,
         "trusted_floor_sequence": floor_sequence,

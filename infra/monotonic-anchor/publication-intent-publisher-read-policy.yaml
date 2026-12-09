@@ -1,0 +1,99 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Read-only DynamoDB policy for the untrusted publication publisher.
+  The publisher invokes the separately authenticated broker for lifecycle writes.
+Parameters:
+  AnchorTableArn:
+    Type: String
+    Description: ARN of the monotonic anchor table
+  IntentTableArn:
+    Type: String
+    Description: ARN of the publication intent table
+  BrokerRoleArn:
+    Type: String
+    Description: Exact ARN of the dedicated publication-intent broker execution role
+  TrustedFloorObjectArn:
+    Type: String
+    Description: Exact S3 object ARN for the operator-controlled trusted-floor manifest
+    AllowedPattern: "^arn:[^:]+:s3:::[^*?]+$"
+  CandidateCheckpointObjectArn:
+    Type: String
+    Description: Exact S3 object ARN for the versioned candidate checkpoint
+    AllowedPattern: "^arn:[^:]+:s3:::[^*?]+$"
+  TrustedCheckpointBucketArn:
+    Type: String
+    Description: Exact ARN of the independently administered checkpoint bucket
+    AllowedPattern: "^arn:[^:]+:s3:::[^/*?]+$"
+  TrustedCheckpointOperatorRoleArn:
+    Type: String
+    Description: Exact ARN of the separately governed trust-store publication role
+    AllowedPattern: "^arn:[^:]+:iam::[0-9]{12}:role/.+$"
+Resources:
+  PublicationIntentPublisherReadPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Allows strongly consistent reads and explicitly denies protected-table writes.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: PublisherConsistentReads
+            Effect: Allow
+            Action:
+              - dynamodb:GetItem
+            Resource:
+              - !Ref AnchorTableArn
+          - Sid: DenyPublisherProtectedTableWrites
+            Effect: Deny
+            Action:
+              - dynamodb:ConditionCheckItem
+              - dynamodb:PutItem
+              - dynamodb:UpdateItem
+              - dynamodb:DeleteItem
+              - dynamodb:BatchWriteItem
+              - dynamodb:BulkPutItems
+              - dynamodb:PartiQLDelete
+              - dynamodb:PartiQLInsert
+              - dynamodb:PartiQLUpdate
+            Resource:
+              - !Ref AnchorTableArn
+              - !Ref IntentTableArn
+          # The publisher must not be able to alter either independent trust
+          # object, even if another identity policy would otherwise grant it.
+          # The publisher is denied every S3 action on the trust bucket and
+          # both exact trust objects, even if another policy grants access.
+          - Sid: DenyPublisherAnyTrustedCheckpointAccess
+            Effect: Deny
+            Action:
+              - s3:*
+            Resource:
+              - !Ref TrustedCheckpointBucketArn
+              - !Ref TrustedFloorObjectArn
+              - !Ref CandidateCheckpointObjectArn
+          - Sid: DenyPublisherTrustStoreOperatorAccess
+            Effect: Deny
+            Action:
+              - sts:AssumeRole
+              - iam:PassRole
+              - iam:UpdateAssumeRolePolicy
+              - iam:AttachRolePolicy
+              - iam:PutRolePolicy
+              - iam:DetachRolePolicy
+              - iam:DeleteRolePolicy
+              - iam:DeleteRole
+            Resource:
+              - !Ref TrustedCheckpointOperatorRoleArn
+          - Sid: DenyPublisherBrokerRoleAssumption
+            Effect: Deny
+            Action:
+              - sts:AssumeRole
+            Resource:
+              - !Ref BrokerRoleArn
+          - Sid: DenyPublisherBrokerRolePass
+            Effect: Deny
+            Action:
+              - iam:PassRole
+            Resource:
+              - !Ref BrokerRoleArn
+Outputs:
+  PublisherReadPolicyArn:
+    Value: !Ref PublicationIntentPublisherReadPolicy

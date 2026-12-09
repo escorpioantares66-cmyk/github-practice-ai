@@ -1,11 +1,14 @@
 """Read-only S3 retrieval and local export for independent audit checkpoints.
 
-The application role should have s3:GetObject only. Checkpoint publication is
-an operator-controlled action using separate AWS credentials.
+The separately governed verifier role needs s3:GetObject on the trusted-floor
+manifest, s3:GetObjectVersion on the pinned candidate, and a consistent
+DynamoDB anchor read. The publisher identity must not receive trust-store
+access. Checkpoint publication uses separate operator credentials.
 """
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from pathlib import Path
@@ -138,14 +141,19 @@ def verify_sandbox_audit_log_from_s3(
     store_id: str | None = None,
     now: float | None = None,
     max_age_seconds: float | None = None,
+    max_future_skew_seconds: float | None = None,
     max_unanchored_suffix: int | None = None,
     reserve_unanchored_events: int = 0,
+    anchor_store: Any | None = None,
+    proposed_anchor: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Enforce the sandbox audit's independent S3 checkpoint and trusted floor.
 
-    The application role is read-only. The candidate checkpoint and operator-
+    The verifier role is read-only. The candidate checkpoint and operator-
     accepted floor are separately retained S3 objects; this function never
-    creates, advances, repairs, or replaces either object.
+    creates, advances, repairs, or replaces either object. With proposed_anchor,
+    it verifies the S3 floor against that proposal and independently checks the
+    proposal's monotonic advance from the currently persisted anchor.
     """
     from . import audit_checkpoint_integrity as integrity
 
@@ -160,6 +168,9 @@ def verify_sandbox_audit_log_from_s3(
     )
     trusted_store_id = store_id or os.getenv("AGENT_SANDBOX_AUDIT_STORE_ID", "").strip()
     raw_max_age = os.getenv("AGENT_SANDBOX_AUDIT_CHECKPOINT_MAX_AGE_SECONDS", "")
+    raw_future_skew = os.getenv(
+        "AGENT_SANDBOX_AUDIT_CHECKPOINT_MAX_FUTURE_SKEW_SECONDS", ""
+    )
     raw_max_suffix = os.getenv("AGENT_SANDBOX_AUDIT_MAX_UNANCHORED_SUFFIX", "")
 
     if not bucket_name or not candidate_key or not floor_key or candidate_key == floor_key:
@@ -173,6 +184,26 @@ def verify_sandbox_audit_log_from_s3(
             raise AuditCheckpointStoreError(
                 "Sandbox checkpoint maximum age policy is not configured"
             ) from exc
+    if max_future_skew_seconds is None:
+        if raw_future_skew:
+            try:
+                max_future_skew_seconds = float(raw_future_skew)
+            except (TypeError, ValueError) as exc:
+                raise AuditCheckpointStoreError(
+                    "Sandbox checkpoint future clock-skew policy is invalid"
+                ) from exc
+        else:
+            max_future_skew_seconds = 0.0
+    if (
+        isinstance(max_future_skew_seconds, bool)
+        or not isinstance(max_future_skew_seconds, (int, float))
+        or not math.isfinite(max_future_skew_seconds)
+        or max_future_skew_seconds < 0
+        or max_future_skew_seconds > 60
+    ):
+        raise AuditCheckpointStoreError(
+            "Sandbox checkpoint future clock skew must be between 0 and 60 seconds"
+        )
     if max_unanchored_suffix is None:
         try:
             if not raw_max_suffix or not raw_max_suffix.isascii() or not raw_max_suffix.isdecimal():
@@ -213,14 +244,29 @@ def verify_sandbox_audit_log_from_s3(
         # Read the independent monotonic anchor on every verification, with a
         # strongly consistent read from the separately governed DynamoDB table.
         from .dynamodb_monotonic_anchor import get_configured_anchor_store
-        from .external_monotonic_anchor import validate_floor_against_anchor
-        anchor_store = get_configured_anchor_store()
-        external_anchor = anchor_store.read(store_id=trusted_store_id)
-        floor = validate_floor_against_anchor(
-            floor, external_anchor,
-            authority=integrity.SANDBOX_AUTHORITY,
-            store_id=trusted_store_id,
+        from .external_monotonic_anchor import (
+            validate_advancement,
+            validate_floor_against_anchor,
         )
+        verifier_anchor_store = anchor_store or get_configured_anchor_store()
+        external_anchor = verifier_anchor_store.read(store_id=trusted_store_id)
+        if proposed_anchor is None:
+            # Ordinary audit verification: the retained floor must already
+            # match the current monotonic anchor.
+            floor = validate_floor_against_anchor(
+                floor, external_anchor,
+                authority=integrity.SANDBOX_AUTHORITY,
+                store_id=trusted_store_id,
+            )
+        else:
+            # Publication verification: the S3 floor is the proposed next
+            # anchor, so compare it to the proposal, then prove the proposal
+            # advances the independently read current anchor.
+            floor = validate_floor_against_anchor(
+                floor, proposed_anchor,
+                authority=integrity.SANDBOX_AUTHORITY,
+                store_id=trusted_store_id,
+            )
         candidate_version_id = floor.get("candidate_version_id")
         if not isinstance(candidate_version_id, str) or not candidate_version_id:
             raise AuditCheckpointStoreError(
@@ -238,6 +284,14 @@ def verify_sandbox_audit_log_from_s3(
             candidate_raw, authority=integrity.SANDBOX_AUTHORITY,
             store_id=trusted_store_id,
         )
+        if proposed_anchor is not None:
+            validate_advancement(
+                external_anchor,
+                proposed_anchor,
+                authority=integrity.SANDBOX_AUTHORITY,
+                store_id=trusted_store_id,
+                candidate_checkpoint=candidate,
+            )
         result = integrity.verify_checkpoint_with_policy(
             candidate,
             authority=integrity.SANDBOX_AUTHORITY,
@@ -245,12 +299,15 @@ def verify_sandbox_audit_log_from_s3(
             trusted_floor=floor,
             now=time.time() if now is None else now,
             max_age_seconds=max_age_seconds,
+            max_future_skew_seconds=max_future_skew_seconds,
             max_unanchored_suffix=max_unanchored_suffix,
             reserve_unanchored_events=reserve_unanchored_events,
             candidate_version_id=actual_version_id,
         )
         result["external_anchor_verified"] = True
         result["external_anchor_generation"] = external_anchor["generation"]
+        if proposed_anchor is not None:
+            result["anchor_advancement_verified"] = True
         return result
     except AuditCheckpointStoreError:
         raise

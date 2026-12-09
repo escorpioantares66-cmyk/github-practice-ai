@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, security/approval-f01-f02-remediation, security/f03-atomic-intent-fencing]
+    branches: [main, security/approval-f01-f02-remediation, security/f03-atomic-intent-fencing, security/f03-n3-p1-p2-enforcement, security/f03-n3-review-remediation]
 
 permissions:
   contents: read
@@ -24,7 +24,7 @@ jobs:
       - name: Install deps binary-only + build
         run: |
           pip install --upgrade pip
-          pip install --only-binary=:all: openai==1.40.0 httpx==0.28.1 cachetools pytest-asyncio pytest coverage build twine ruff -q
+          pip install --only-binary=:all: openai==1.40.0 httpx==0.28.1 cachetools pytest-asyncio pytest coverage build twine ruff pyyaml -q
           pip install -e . --only-binary=:all: -q || pip install -e . -q
       - name: Upgrade build tooling to patched versions
         run: |
@@ -81,7 +81,7 @@ jobs:
       - name: Install candidate SDK transport stack
         run: |
           python -m pip install --upgrade pip setuptools wheel
-          python -m pip install "openai==3.46.0" "httpx2==2.16.0" "starlette[full]>=1.2,<2" "fastapi>=0.115" "pytest>=8" "pytest-asyncio>=0.23" "cachetools>=5"
+          python -m pip install "openai==3.46.0" "httpx2==2.16.0" "starlette[full]>=1.2,<2" "fastapi>=0.115" "opentelemetry-api>=1.44.0,<1.46.0" "pytest>=8" "pytest-asyncio>=0.23" "cachetools>=5"
           openssl version
       - name: Verify resolved dependencies and capture security evidence
         run: |
