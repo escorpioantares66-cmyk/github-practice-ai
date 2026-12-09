@@ -145,6 +145,7 @@ def verify_sandbox_audit_log_from_s3(
     max_unanchored_suffix: int | None = None,
     reserve_unanchored_events: int = 0,
     anchor_store: Any | None = None,
+    proposed_anchor: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Enforce the sandbox audit's independent S3 checkpoint and trusted floor.
 
@@ -241,14 +242,29 @@ def verify_sandbox_audit_log_from_s3(
         # Read the independent monotonic anchor on every verification, with a
         # strongly consistent read from the separately governed DynamoDB table.
         from .dynamodb_monotonic_anchor import get_configured_anchor_store
-        from .external_monotonic_anchor import validate_floor_against_anchor
+        from .external_monotonic_anchor import (
+            validate_advancement_metadata,
+            validate_floor_against_anchor,
+        )
         verifier_anchor_store = anchor_store or get_configured_anchor_store()
         external_anchor = verifier_anchor_store.read(store_id=trusted_store_id)
-        floor = validate_floor_against_anchor(
-            floor, external_anchor,
-            authority=integrity.SANDBOX_AUTHORITY,
-            store_id=trusted_store_id,
-        )
+        if proposed_anchor is None:
+            # Ordinary audit verification: the retained floor must already
+            # match the current monotonic anchor.
+            floor = validate_floor_against_anchor(
+                floor, external_anchor,
+                authority=integrity.SANDBOX_AUTHORITY,
+                store_id=trusted_store_id,
+            )
+        else:
+            # Publication verification: the S3 floor is the proposed next
+            # anchor, so compare it to the proposal, then prove the proposal
+            # advances the independently read current anchor.
+            floor = validate_floor_against_anchor(
+                floor, proposed_anchor,
+                authority=integrity.SANDBOX_AUTHORITY,
+                store_id=trusted_store_id,
+            )
         candidate_version_id = floor.get("candidate_version_id")
         if not isinstance(candidate_version_id, str) or not candidate_version_id:
             raise AuditCheckpointStoreError(
@@ -266,6 +282,14 @@ def verify_sandbox_audit_log_from_s3(
             candidate_raw, authority=integrity.SANDBOX_AUTHORITY,
             store_id=trusted_store_id,
         )
+        if proposed_anchor is not None:
+            validate_advancement_metadata(
+                external_anchor,
+                proposed_anchor,
+                authority=integrity.SANDBOX_AUTHORITY,
+                store_id=trusted_store_id,
+                candidate_checkpoint=candidate,
+            )
         result = integrity.verify_checkpoint_with_policy(
             candidate,
             authority=integrity.SANDBOX_AUTHORITY,
@@ -280,6 +304,8 @@ def verify_sandbox_audit_log_from_s3(
         )
         result["external_anchor_verified"] = True
         result["external_anchor_generation"] = external_anchor["generation"]
+        if proposed_anchor is not None:
+            result["anchor_advancement_verified"] = True
         return result
     except AuditCheckpointStoreError:
         raise
