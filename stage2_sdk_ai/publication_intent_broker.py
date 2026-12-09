@@ -296,7 +296,9 @@ def make_anchor_advancement_validator(
         # sandbox audit chain, checkpoint freshness, trusted floor, external
         # anchor, and the event budget including this pending reservation.
         try:
-            audit_result = audit_history_verifier(reserve_unanchored_events=1)
+            audit_result = audit_history_verifier(
+                proposed_anchor=proposed, reserve_unanchored_events=1
+            )
         except Exception as exc:
             raise IntentUnavailable(
                 "independent audit-history verification is unavailable"
@@ -306,6 +308,7 @@ def make_anchor_advancement_validator(
             or audit_result.get("valid") is not True
             or audit_result.get("policy_accepted") is not True
             or audit_result.get("external_anchor_verified") is not True
+            or audit_result.get("anchor_advancement_verified") is not True
             or audit_result.get("trusted_floor_verified") is not True
             or audit_result.get("candidate_version_pinned") is not True
             or audit_result.get("authority") != authority
