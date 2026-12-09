@@ -16,6 +16,9 @@ Parameters:
   BrokerRuntimePolicyArn:
     Type: String
     Description: ARN of the broker-only transaction-scoped policy from the runtime policy template
+  AuditVerifierRoleArn:
+    Type: String
+    Description: Exact ARN output by publication-intent-audit-verifier-role.yaml
 Resources:
   PublicationIntentBrokerRole:
     Type: AWS::IAM::Role
@@ -36,6 +39,17 @@ Resources:
                 sts:ExternalId: !Ref BrokerWorkloadExternalId
       ManagedPolicyArns:
         - !Ref BrokerRuntimePolicyArn
+      Policies:
+        - PolicyName: AssumeOnlyConfiguredAuditVerifierRole
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: AssumeReadOnlyAuditVerifier
+                Effect: Allow
+                Action:
+                  - sts:AssumeRole
+                Resource:
+                  - !Ref AuditVerifierRoleArn
 Outputs:
   BrokerExecutionRoleArn:
     Value: !GetAtt PublicationIntentBrokerRole.Arn
