@@ -391,6 +391,8 @@ def test_mtls_broker_rejects_ambiguous_or_truncated_http_framing(
                     + body
                 )
                 connection.sendall(request)
+                if body:
+                    connection.shutdown(socket.SHUT_WR)
                 response_line = connection.makefile("rb").readline()
         assert response_line.startswith(b"HTTP/1.0 400")
         assert adapter.calls == []

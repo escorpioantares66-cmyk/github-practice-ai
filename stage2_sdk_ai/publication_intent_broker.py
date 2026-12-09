@@ -110,8 +110,14 @@ def _request_content_length(headers: Any) -> int:
     if len(lengths) != 1:
         raise BrokerRequestError("exactly one Content-Length header is required")
     raw_length = lengths[0]
-    if not isinstance(raw_length, str) or not raw_length.isascii() or not raw_length.isdecimal():
+    if (
+        not isinstance(raw_length, str)
+        or not raw_length.isascii()
+        or not raw_length.isdecimal()
+    ):
         raise BrokerRequestError("Content-Length must be an ASCII decimal integer")
+    if len(raw_length) > len(str(_MAX_BODY_BYTES)):
+        raise OverflowError("request body exceeds the broker limit")
     length = int(raw_length)
     if length < 1:
         raise BrokerRequestError("Content-Length must be positive")
@@ -622,7 +628,12 @@ def create_broker_server(
                 self._respond(400, {"error": "ambiguous or invalid HTTP framing"})
                 return
             try:
-                raw_body = self.rfile.read(content_length)
+                try:
+                    raw_body = self.rfile.read(content_length)
+                except (OSError, TimeoutError):
+                    self.close_connection = True
+                    self._respond(400, {"error": "incomplete request body"})
+                    return
                 if len(raw_body) != content_length:
                     self.close_connection = True
                     self._respond(400, {"error": "incomplete request body"})
