@@ -7,6 +7,8 @@ import sys
 import threading
 import time
 import types
+import urllib.error
+import urllib.request
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -326,30 +328,115 @@ def test_production_server_commits_only_with_real_signatures(
             call["kwargs"].get("aws_session_token") == "test-session"
             for call in verifier_client_calls
         )
-        claims = {
-            "action": "commit", "store_id": store_id,
+        # The HTTP boundary rejects duplicate keys before dispatching any
+        # lifecycle operation, even when the request has valid mTLS identity.
+        duplicate_body = (
+            b'{"store_id":"s1","store_id":"s1","intent_id":"duplicate",'
+            b'"proof":{}}'
+        )
+        duplicate_request = urllib.request.Request(
+            client.base_url + "/v1/intents/fence",
+            data=duplicate_body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as duplicate_error:
+            client._opener.open(duplicate_request, timeout=2)
+        assert duplicate_error.value.code == 400
+        assert len(dynamo.transactions) == 1
+
+        # Fence: invalid custodian signature is denied over mTLS with no
+        # transaction; the correctly signed proof completes the transition.
+        fence_claims = {
+            "action": "fence", "store_id": store_id,
             "intent_id": payload["intent_id"], "expected_generation": 1,
             "transition_version": reservation["transition_version"],
             "fencing_token": reservation["fencing_token"],
             "anchor_sha256": reservation["anchor_sha256"],
             "proposed_anchor_sha256": reservation["proposed_anchor_sha256"],
+            "issued_at": int(time.time()), "nonce": "end-to-end-fence-1",
+        }
+        fence_request = {
+            "store_id": store_id, "intent_id": payload["intent_id"],
+        }
+        forged_fence = _proof(
+            fence_claims, keys[0], Ed25519PrivateKey.generate()
+        )
+        with pytest.raises(IntentUnavailable):
+            client.fence_intent(**fence_request, proof=forged_fence)
+        assert len(dynamo.transactions) == 1
+        assert dynamo.items[("intents", (("intent_id", payload["intent_id"]),
+                                          ("store_id", store_id)))]["status"] == {"S": "OPEN"}
+
+        signed_fence = _proof(fence_claims, *keys)
+        fence_result = client.fence_intent(
+            **fence_request, proof=signed_fence
+        )
+        assert fence_result["status"] == "FENCED"
+        assert len(dynamo.transactions) == 2
+
+        # Abandon: a distinct proof is required after the fence. Invalid
+        # signature is denied without mutation; the valid witness succeeds.
+        abandon_claims = {
+            **fence_claims,
+            "action": "abandon",
+            "transition_version": 2,
+            "fencing_token": 2,
+            "issued_at": int(time.time()),
+            "nonce": "end-to-end-abandon-1",
+        }
+        forged_abandon = _proof(
+            abandon_claims, keys[0], Ed25519PrivateKey.generate()
+        )
+        with pytest.raises(IntentUnavailable):
+            client.abandon_intent(
+                **fence_request, proof=forged_abandon
+            )
+        assert len(dynamo.transactions) == 2
+        intent_key = ("intents", (("intent_id", payload["intent_id"]),
+                                  ("store_id", store_id)))
+        assert dynamo.items[intent_key]["status"] == {"S": "FENCED"}
+
+        signed_abandon = _proof(abandon_claims, *keys)
+        abandon_result = client.abandon_intent(
+            **fence_request, proof=signed_abandon
+        )
+        assert abandon_result["status"] == "ABANDONED"
+        assert len(dynamo.transactions) == 3
+        assert dynamo.items[intent_key]["status"] == {"S": "ABANDONED"}
+
+        # A fresh reservation remains possible after abandonment. Exercise
+        # commit independently so all three production lifecycle transitions
+        # are covered without reusing the fenced/abandoned intent.
+        commit_payload = {**payload, "intent_id": "intent-test-commit"}
+        commit_reservation = client.open_intent(**commit_payload)
+        assert commit_reservation["status"] == "OPEN"
+        assert len(dynamo.transactions) == 4
+        claims = {
+            "action": "commit", "store_id": store_id,
+            "intent_id": commit_payload["intent_id"], "expected_generation": 1,
+            "transition_version": commit_reservation["transition_version"],
+            "fencing_token": commit_reservation["fencing_token"],
+            "anchor_sha256": commit_reservation["anchor_sha256"],
+            "proposed_anchor_sha256": commit_reservation["proposed_anchor_sha256"],
             "issued_at": int(time.time()), "nonce": "end-to-end-commit-1",
         }
         commit = {
-            "store_id": store_id, "intent_id": payload["intent_id"],
+            "store_id": store_id, "intent_id": commit_payload["intent_id"],
             "expected_generation": 1,
         }
         forged = _proof(claims, keys[0], Ed25519PrivateKey.generate())
         with pytest.raises(IntentUnavailable):
             client.commit_intent(**commit, proof=forged)
         assert dynamo.items[anchor_key]["generation"] == {"N": "1"}
-        assert len(dynamo.transactions) == 1
+        assert len(dynamo.transactions) == 4
 
         signed_proof = _proof(claims, *keys)
         result = client.commit_intent(**commit, proof=signed_proof)
         assert result["status"] == "COMMITTED"
         assert dynamo.items[anchor_key]["generation"] == {"N": "2"}
         transaction_count = len(dynamo.transactions)
+        assert transaction_count == 5
 
         replay = client.commit_intent(**commit, proof=signed_proof)
         assert replay == result
