@@ -3,6 +3,10 @@ Description: >
   Separately governed read-only identity used by the F-03 N3 publication broker
   to verify sandbox audit history, trusted S3 checkpoints, and the monotonic anchor.
 Parameters:
+  AuditVerifierRoleName:
+    Type: String
+    AllowedPattern: "^[A-Za-z0-9+=,.@_-]{1,64}$"
+    Description: Stable role name whose ARN is passed to the broker role policy
   BrokerExecutionRoleArn:
     Type: String
     AllowedPattern: "^arn:[^:]+:iam::[0-9]{12}:role/.+$"
@@ -26,6 +30,7 @@ Resources:
   PublicationIntentAuditVerifierRole:
     Type: AWS::IAM::Role
     Properties:
+      RoleName: !Ref AuditVerifierRoleName
       Description: Read-only identity for independent sandbox audit-history verification.
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
