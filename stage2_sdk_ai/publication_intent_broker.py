@@ -143,6 +143,7 @@ def make_anchor_advancement_validator(
     store_id: str | None = None,
     now: Callable[[], float] = time.time,
     max_future_skew_seconds: float | None = None,
+    audit_history_verifier: Callable[..., dict[str, Any]] | None = None,
 ) -> Callable[[dict[str, Any]], bool]:
     """Build a broker validator backed by publisher-inaccessible S3 trust state.
 
@@ -194,6 +195,8 @@ def make_anchor_advancement_validator(
         raise BrokerRequestError("broker checkpoint clock skew must be between 0 and 60 seconds")
     if not callable(now):
         raise BrokerRequestError("broker checkpoint clock is invalid")
+    if not callable(audit_history_verifier):
+        raise BrokerRequestError("independent audit-history verifier is required")
     if s3_client is None:
         try:
             import boto3
@@ -288,6 +291,28 @@ def make_anchor_advancement_validator(
         latest_allowed = current_time + max_future_skew_seconds
         if floor["created_at"] > latest_allowed or candidate["created_at"] > latest_allowed:
             raise BrokerRequestError("trusted checkpoint timestamp is too far in the future")
+
+        # The independently assumed, read-only verifier checks the actual
+        # sandbox audit chain, checkpoint freshness, trusted floor, external
+        # anchor, and the event budget including this pending reservation.
+        try:
+            audit_result = audit_history_verifier(reserve_unanchored_events=1)
+        except Exception as exc:
+            raise IntentUnavailable("independent audit-history verification is unavailable") from exc
+        if (
+            not isinstance(audit_result, dict)
+            or audit_result.get("valid") is not True
+            or audit_result.get("policy_accepted") is not True
+            or audit_result.get("external_anchor_verified") is not True
+            or audit_result.get("trusted_floor_verified") is not True
+            or audit_result.get("candidate_version_pinned") is not True
+            or audit_result.get("authority") != authority
+            or audit_result.get("store_id") != requested_store_id
+            or isinstance(audit_result.get("unanchored_suffix"), bool)
+            or not isinstance(audit_result.get("unanchored_suffix"), int)
+            or audit_result["unanchored_suffix"] < 0
+        ):
+            raise BrokerRequestError("independent audit-history policy rejected advancement")
 
         try:
             checked = validate_advancement_metadata(
