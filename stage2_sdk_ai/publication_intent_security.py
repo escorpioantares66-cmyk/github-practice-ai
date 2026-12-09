@@ -8,6 +8,8 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import math
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -404,8 +406,12 @@ _STRING_SETTINGS = frozenset({
     "publisher_registry_file", "custodian_registry_file", "scope_registry_file",
     "aws_region", "anchor_table", "intent_table", "checkpoint_bucket",
     "checkpoint_key", "trusted_floor_key", "store_id",
+    "audit_verifier_role_arn", "audit_verifier_external_id",
 })
-_PRODUCTION_SETTINGS = _STRING_SETTINGS | {"port", "max_future_skew_seconds"}
+_PRODUCTION_SETTINGS = _STRING_SETTINGS | {
+    "port", "max_future_skew_seconds", "audit_max_age_seconds",
+    "audit_max_unanchored_suffix",
+}
 
 
 def create_production_broker_server_from_config(*, config: dict[str, Any]) -> Any:
@@ -424,8 +430,43 @@ def create_production_broker_server_from_config(*, config: dict[str, Any]) -> An
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         raise TrustConfigurationError("invalid production setting: port")
     skew = config["max_future_skew_seconds"]
-    if isinstance(skew, bool) or not isinstance(skew, (int, float)):
+    if (
+        isinstance(skew, bool) or not isinstance(skew, (int, float))
+        or not math.isfinite(skew) or not 0 <= skew <= 60
+    ):
         raise TrustConfigurationError("invalid production setting: max_future_skew_seconds")
+    audit_max_age = config["audit_max_age_seconds"]
+    if (
+        isinstance(audit_max_age, bool)
+        or not isinstance(audit_max_age, (int, float))
+        or not math.isfinite(audit_max_age)
+        or audit_max_age <= 0
+    ):
+        raise TrustConfigurationError("invalid production setting: audit_max_age_seconds")
+    audit_max_suffix = config["audit_max_unanchored_suffix"]
+    if (
+        isinstance(audit_max_suffix, bool)
+        or not isinstance(audit_max_suffix, int)
+        or audit_max_suffix < 0
+    ):
+        raise TrustConfigurationError(
+            "invalid production setting: audit_max_unanchored_suffix"
+        )
+    role_arn = config["audit_verifier_role_arn"]
+    if not role_arn.startswith("arn:") or ":role/" not in role_arn:
+        raise TrustConfigurationError("invalid audit verifier role ARN")
+    external_id = config["audit_verifier_external_id"]
+    if not 2 <= len(external_id) <= 1224:
+        raise TrustConfigurationError("invalid audit verifier external ID")
+    audit_dir = os.environ.get("SANDBOX_APPROVALS_DIR", "").strip()
+    if (
+        not audit_dir or not Path(audit_dir).is_absolute()
+        or not Path(audit_dir).is_dir()
+        or not (Path(audit_dir) / "audit.jsonl").is_file()
+    ):
+        raise TrustConfigurationError(
+            "a read-only mounted SANDBOX_APPROVALS_DIR with audit.jsonl is required"
+        )
 
     publisher, custodian = load_transition_trust_registries(
         publisher_path=config["publisher_registry_file"],
@@ -459,6 +500,57 @@ def create_production_broker_server_from_config(*, config: dict[str, Any]) -> An
         proof_verifier=verifier.verify_publisher,
         custodian_verifier=verifier.verify_custodian,
     )
+
+    # Assume a separately governed, read-only identity for audit-history
+    # verification. The broker's transaction-writer credentials are never
+    # passed to the audit verifier.
+    try:
+        sts = boto3.client("sts", region_name=config["aws_region"])
+    except Exception as exc:
+        raise TrustConfigurationError("audit verifier role assumption is unavailable") from exc
+
+    def verify_audit_history(*, reserve_unanchored_events: int) -> dict[str, Any]:
+        try:
+            assumed = sts.assume_role(
+                RoleArn=config["audit_verifier_role_arn"],
+                RoleSessionName="f03-n3-audit-verifier",
+                ExternalId=config["audit_verifier_external_id"],
+            )
+            credentials = assumed["Credentials"]
+            credential_args = {
+                "aws_access_key_id": credentials["AccessKeyId"],
+                "aws_secret_access_key": credentials["SecretAccessKey"],
+                "aws_session_token": credentials["SessionToken"],
+            }
+            verifier_s3 = boto3.client(
+                "s3", region_name=config["aws_region"], **credential_args
+            )
+            verifier_dynamodb = boto3.client(
+                "dynamodb", region_name=config["aws_region"], **credential_args
+            )
+            from .audit_checkpoint_store import verify_sandbox_audit_log_from_s3
+            from .dynamodb_monotonic_anchor import DynamoDBAnchorStore
+
+            read_only_anchor = DynamoDBAnchorStore(
+                verifier_dynamodb, table_name=config["anchor_table"]
+            )
+            return verify_sandbox_audit_log_from_s3(
+                s3_client=verifier_s3,
+                bucket=config["checkpoint_bucket"],
+                checkpoint_key=config["checkpoint_key"],
+                trusted_floor_key=config["trusted_floor_key"],
+                store_id=config["store_id"],
+                max_age_seconds=audit_max_age,
+                max_future_skew_seconds=skew,
+                max_unanchored_suffix=audit_max_suffix,
+                reserve_unanchored_events=reserve_unanchored_events,
+                anchor_store=read_only_anchor,
+            )
+        except Exception as exc:
+            raise TrustConfigurationError(
+                "independent audit-history verification failed"
+            ) from exc
+
     validator = make_anchor_advancement_validator(
         adapter,
         s3_client=s3,
@@ -467,6 +559,7 @@ def create_production_broker_server_from_config(*, config: dict[str, Any]) -> An
         trusted_floor_key=config["trusted_floor_key"],
         store_id=config["store_id"],
         max_future_skew_seconds=skew,
+        audit_history_verifier=verify_audit_history,
     )
     try:
         return create_broker_server(
