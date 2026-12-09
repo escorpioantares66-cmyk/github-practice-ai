@@ -210,7 +210,8 @@ def test_broker_open_validation_uses_live_anchor_before_reservation():
         max_future_skew_seconds=30.0,
         audit_history_verifier=lambda **kwargs: {
             "valid": True, "policy_accepted": True,
-            "external_anchor_verified": True, "trusted_floor_verified": True,
+            "external_anchor_verified": True, "anchor_advancement_verified": True,
+            "trusted_floor_verified": True,
             "candidate_version_pinned": True, "authority": "sandbox",
             "store_id": "store-1", "unanchored_suffix": 0,
         },
