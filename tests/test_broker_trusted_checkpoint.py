@@ -158,6 +158,16 @@ def _validator(adapter, s3):
         store_id=STORE_ID,
         now=lambda: NOW,
         max_future_skew_seconds=30.0,
+        audit_history_verifier=lambda **kwargs: {
+            "valid": True,
+            "policy_accepted": True,
+            "external_anchor_verified": True,
+            "trusted_floor_verified": True,
+            "candidate_version_pinned": True,
+            "authority": AUTHORITY,
+            "store_id": STORE_ID,
+            "unanchored_suffix": 0,
+        },
     )
 
 
@@ -190,6 +200,37 @@ def test_broker_requires_all_trusted_store_settings(monkeypatch):
         broker.make_anchor_advancement_validator(
             _FakeAdapter(current), s3_client=object()
         )
+
+
+def test_broker_rejects_audit_history_failure_before_reservation():
+    current, floor, candidate, payload = _scenario()
+    adapter = _FakeAdapter(current)
+    validator = broker.make_anchor_advancement_validator(
+        adapter,
+        s3_client=_FakeS3(floor, candidate),
+        bucket="broker-trust-bucket",
+        checkpoint_key="candidate.json",
+        trusted_floor_key="trusted-floor.json",
+        store_id=STORE_ID,
+        now=lambda: NOW,
+        max_future_skew_seconds=30.0,
+        audit_history_verifier=lambda **kwargs: {
+            "valid": True,
+            "policy_accepted": False,
+            "external_anchor_verified": True,
+            "trusted_floor_verified": True,
+            "candidate_version_pinned": True,
+            "authority": AUTHORITY,
+            "store_id": STORE_ID,
+            "unanchored_suffix": 0,
+        },
+    )
+    with pytest.raises(broker.BrokerRequestError, match="audit-history"):
+        broker.dispatch_broker_request(
+            adapter, "/v1/intents/open", payload,
+            open_intent_validator=validator, **_authz(),
+        )
+    assert adapter.calls == []
 
 
 def test_broker_reads_trusted_floor_and_exact_pinned_candidate_version():
