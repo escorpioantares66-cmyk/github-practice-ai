@@ -143,6 +143,7 @@ def _production_config(
     audit_dir = tmp_path / "sandbox-approvals"
     audit_dir.mkdir()
     (audit_dir / "audit.jsonl").write_text("", encoding="utf-8")
+    (audit_dir / ".audit.lock").write_text("", encoding="utf-8")
     monkeypatch.setenv("SANDBOX_APPROVALS_DIR", str(audit_dir))
 
     class FakeSTS:
