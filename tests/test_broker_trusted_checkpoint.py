@@ -339,7 +339,8 @@ def test_audit_verifier_role_is_separate_and_read_only():
         Loader=CloudFormationLoader,
     )
     role = verifier["Resources"]["PublicationIntentAuditVerifierRole"]["Properties"]
-    trust = role["AssumeRolePolicyDocument"]["Statement"]
+    assert role["RoleName"] == "AuditVerifierRoleName"
+    trust = role["AssumeRolePolicyDocument"]["Statement" ]
     assert len(trust) == 1
     assert trust[0]["Principal"]["AWS"] == "BrokerExecutionRoleArn"
     assert trust[0]["Action"] == "sts:AssumeRole"
@@ -373,9 +374,11 @@ def test_audit_verifier_role_is_separate_and_read_only():
         ),
         Loader=CloudFormationLoader,
     )
-    broker_statements = broker_role["Resources"]["PublicationIntentBrokerRole"][
+    broker_properties = broker_role["Resources"]["PublicationIntentBrokerRole"][
         "Properties"
-    ]["Policies"][0]["PolicyDocument"]["Statement"]
+    ]
+    assert broker_properties["RoleName"] == "BrokerExecutionRoleName"
+    broker_statements = broker_properties["Policies"][0]["PolicyDocument"]["Statement"]
     assert broker_statements == [{
         "Sid": "AssumeReadOnlyAuditVerifier",
         "Effect": "Allow",
