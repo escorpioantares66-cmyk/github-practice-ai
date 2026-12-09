@@ -282,6 +282,8 @@ def test_audit_mount_read_only_detection_uses_most_specific_mount(tmp_path):
     mountinfo = tmp_path / "mountinfo"
     parent = str(tmp_path.resolve()).replace(" ", "\\040")
     child = str(audit_dir.resolve()).replace(" ", "\\040")
+    audit_file = audit_dir / "audit.jsonl"
+    audit_file.write_text("", encoding="utf-8")
     mountinfo.write_text(
         f"36 25 0:32 / {parent} ro,nosuid,nodev - ext4 /dev/root rw" + chr(10)
         + f"37 36 0:33 / {child} rw,nosuid,nodev - ext4 /dev/bind rw" + chr(10),
@@ -289,6 +291,17 @@ def test_audit_mount_read_only_detection_uses_most_specific_mount(tmp_path):
     )
     assert module._is_read_only_mount(tmp_path, mountinfo_path=mountinfo) is True
     assert module._is_read_only_mount(audit_dir, mountinfo_path=mountinfo) is False
+
+    # A read-only directory does not protect a nested file mount that is
+    # independently remounted read-write.
+    mountinfo.write_text(
+        f"36 25 0:32 / {parent} ro,nosuid,nodev - ext4 /dev/root rw" + chr(10)
+        + f"37 36 0:33 / {child} ro,nosuid,nodev - ext4 /dev/bind rw" + chr(10)
+        + f"38 37 0:34 / {str(audit_file.resolve())} rw,nosuid,nodev - ext4 /dev/file rw" + chr(10),
+        encoding="utf-8",
+    )
+    assert module._is_read_only_mount(audit_dir, mountinfo_path=mountinfo) is True
+    assert module._is_read_only_mount(audit_file, mountinfo_path=mountinfo) is False
 
 
 def test_audit_mount_read_only_detection_fails_closed_when_mountinfo_unavailable(tmp_path):

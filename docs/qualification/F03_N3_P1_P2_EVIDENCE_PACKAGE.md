@@ -34,7 +34,7 @@ P1 review history and owner dispositions are indexed in Issue #63. They are sour
 | Durable intent/proof binding and replay | `stage2_sdk_ai/publication_intent_transactions.py` and runtime tests | Real DynamoDB atomicity/concurrency remains Q3 |
 | Independent audit-history verification | Production factory, trusted checkpoint validator and audit-verifier role template | Deployed mount and effective verifier-role isolation not verified |
 | HTTP request framing | Raw mTLS tests reject Transfer-Encoding and duplicate Content-Length; truncated bodies fail before dispatch | No running-server fuzzing or reverse-proxy qualification |
-| Audit mount | Linux `/proc/self/mountinfo` most-specific mount check; writable/unavailable mount fails closed | Host/operator privilege and mount namespace isolation remain Q2/deployment controls |
+| Audit mount | Linux `/proc/self/mountinfo` most-specific mount check for directory and both files; symlinked files and writable/unavailable mounts fail closed | Host/operator privilege and mount namespace isolation remain Q2/deployment controls |
 
 ## 4. v1 deployment decision
 

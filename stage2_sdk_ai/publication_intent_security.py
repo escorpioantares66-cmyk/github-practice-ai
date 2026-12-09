@@ -502,12 +502,16 @@ def create_production_broker_server_from_config(*, config: dict[str, Any]) -> An
     if not 2 <= len(external_id) <= 1224:
         raise TrustConfigurationError("invalid audit verifier external ID")
     audit_dir = os.environ.get("SANDBOX_APPROVALS_DIR", "").strip()
+    audit_path = Path(audit_dir) / "audit.jsonl" if audit_dir else Path()
+    lock_path = Path(audit_dir) / ".audit.lock" if audit_dir else Path()
     if (
         not audit_dir or not Path(audit_dir).is_absolute()
         or not Path(audit_dir).is_dir()
-        or not (Path(audit_dir) / "audit.jsonl").is_file()
-        or not (Path(audit_dir) / ".audit.lock").is_file()
+        or not audit_path.is_file() or audit_path.is_symlink()
+        or not lock_path.is_file() or lock_path.is_symlink()
         or not _is_read_only_mount(audit_dir)
+        or not _is_read_only_mount(audit_path)
+        or not _is_read_only_mount(lock_path)
     ):
         raise TrustConfigurationError(
             "a read-only mounted SANDBOX_APPROVALS_DIR with audit.jsonl is required"

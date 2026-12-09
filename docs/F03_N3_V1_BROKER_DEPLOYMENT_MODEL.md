@@ -48,7 +48,7 @@ Publisher and custodian private signing keys remain independently governed outsi
 - Keep the listener private; admit only the intended publisher workload path through deployment network controls. Network placement does not replace mTLS and certificate fingerprint pinning.
 - Run publisher and broker as separate workloads with separate process, filesystem, secret, metadata-service, and workload-identity boundaries. A shared privileged host or shared secret mount invalidates the isolation claim.
 - Mount `SANDBOX_APPROVALS_DIR` read-only in the broker's mount namespace. It must contain the authoritative `audit.jsonl` and pre-existing `.audit.lock`.
-- Startup checks the most-specific Linux mount entry in `/proc/self/mountinfo` for the `ro` mount option and fails closed if mount information is unavailable or the mount is writable. This is defense in depth; deployment-level read-only volume configuration and host/mount-namespace isolation remain mandatory.
+- Startup checks the most-specific Linux mount entry in `/proc/self/mountinfo` for the `ro` mount option for the directory and both audit files; it rejects symlinked files and fails closed if mount information is unavailable or any relevant mount is writable. This is defense in depth; deployment-level read-only volume configuration and host/mount-namespace isolation remain mandatory.
 - Apply bounded connection workers and handshake/request timeouts. Apply deployment-level CPU, memory, connection, and network rate limits.
 - Keep TLS identities, public-key registries, scope registry, broker settings, and verifier-role external ID in workload-specific protected configuration. Never put secrets or private keys in the repository.
 
