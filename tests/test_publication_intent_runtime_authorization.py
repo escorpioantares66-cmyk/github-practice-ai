@@ -162,9 +162,15 @@ def _production_config(
 
     clients = clients or {"dynamodb": object(), "s3": object()}
     clients.setdefault("sts", FakeSTS())
-    fake = types.SimpleNamespace(
-        client=lambda service, region_name=None, **kwargs: clients[service]
-    )
+    client_calls = []
+
+    def make_client(service, region_name=None, **kwargs):
+        client_calls.append({
+            "service": service, "region_name": region_name, "kwargs": kwargs,
+        })
+        return clients[service]
+
+    fake = types.SimpleNamespace(client=make_client, client_calls=client_calls)
     monkeypatch.setitem(sys.modules, "boto3", fake)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -274,11 +280,29 @@ def test_production_server_commits_only_with_real_signatures(
         assert audit_call["max_age_seconds"] == 3600
         assert audit_call["max_unanchored_suffix"] == 0
         assert audit_call["anchor_store"].client is dynamo
-        assert clients["sts"].calls == [{
-            "RoleArn": config["audit_verifier_role_arn"],
-            "RoleSessionName": "f03-n3-audit-verifier",
-            "ExternalId": config["audit_verifier_external_id"],
-        }]
+        assert clients["sts"].calls == [
+            {
+                "RoleArn": config["audit_verifier_role_arn"],
+                "RoleSessionName": "f03-n3-audit-verifier-preflight",
+                "ExternalId": config["audit_verifier_external_id"],
+            },
+            {
+                "RoleArn": config["audit_verifier_role_arn"],
+                "RoleSessionName": "f03-n3-audit-verifier",
+                "ExternalId": config["audit_verifier_external_id"],
+            },
+        ]
+        verifier_client_calls = [
+            call for call in sys.modules["boto3"].client_calls
+            if call["kwargs"].get("aws_access_key_id") == "ASIA_TEST"
+        ]
+        assert {call["service"] for call in verifier_client_calls} == {
+            "s3", "dynamodb"
+        }
+        assert all(
+            call["kwargs"].get("aws_session_token") == "test-session"
+            for call in verifier_client_calls
+        )
         claims = {
             "action": "commit", "store_id": store_id,
             "intent_id": payload["intent_id"], "expected_generation": 1,
