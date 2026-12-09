@@ -453,12 +453,26 @@ def verify_audit_log(
     expected_checkpoint: dict[str, Any] | None = None,
     *,
     expected_checkpoints: list[dict[str, Any]] | None = None,
+    read_only: bool = False,
 ) -> dict[str, Any]:
-    """Verify the complete local sandbox chain and an optional prefix anchor."""
-    directory = _ensure_store()
-    lock_path = directory / ".audit.lock"
-    fd = open_private_file(lock_path, os.O_RDWR | os.O_CREAT)
-    with os.fdopen(fd, "r+") as handle:
+    """Verify the complete local sandbox chain and an optional prefix anchor.
+
+    Read-only verification requires the existing audit lock file and takes a
+    shared flock without creating, changing, or chmodding anything in the store.
+    """
+    if read_only:
+        directory = _store_dir()
+        if not directory.is_dir():
+            raise SandboxApprovalConfigurationError("Sandbox audit store is unavailable")
+        lock_path = directory / ".audit.lock"
+        fd = open_private_file(lock_path, os.O_RDONLY, expected_mode=0o600)
+        lock_mode = "r"
+    else:
+        directory = _ensure_store()
+        lock_path = directory / ".audit.lock"
+        fd = open_private_file(lock_path, os.O_RDWR | os.O_CREAT)
+        lock_mode = "r+"
+    with os.fdopen(fd, lock_mode) as handle:
         fcntl.flock(handle.fileno(), fcntl.LOCK_SH)
         try:
             entries = _read_audit_entries()
