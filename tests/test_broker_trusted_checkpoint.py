@@ -340,7 +340,7 @@ def test_audit_verifier_role_is_separate_and_read_only():
     )
     role = verifier["Resources"]["PublicationIntentAuditVerifierRole"]["Properties"]
     assert role["RoleName"] == "AuditVerifierRoleName"
-    trust = role["AssumeRolePolicyDocument"]["Statement" ]
+    trust = role["AssumeRolePolicyDocument"]["Statement"]
     assert len(trust) == 1
     assert trust[0]["Principal"]["AWS"] == "BrokerExecutionRoleArn"
     assert trust[0]["Action"] == "sts:AssumeRole"
