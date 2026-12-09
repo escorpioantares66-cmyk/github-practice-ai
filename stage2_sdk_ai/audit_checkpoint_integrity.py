@@ -252,7 +252,7 @@ def _verify_checkpoint_set(
             }
             for envelope in envelopes
         ]
-        result = approval.verify_audit_log(expected_checkpoints=expected, read_only=True)
+        result = approval.verify_audit_log(expected_checkpoints=expected)
         current_sequence = result["chained_entries"]
     else:
         _require_existing_audit_file(
