@@ -252,7 +252,7 @@ def _verify_checkpoint_set(
             }
             for envelope in envelopes
         ]
-        result = approval.verify_audit_log(expected_checkpoints=expected)
+        result = approval.verify_audit_log(expected_checkpoints=expected, read_only=True)
         current_sequence = result["chained_entries"]
     else:
         _require_existing_audit_file(
@@ -265,7 +265,7 @@ def _verify_checkpoint_set(
             }
             for envelope in envelopes
         ]
-        result = sandbox_approval.verify_audit_log(expected_checkpoints=expected)
+        result = sandbox_approval.verify_audit_log(expected_checkpoints=expected, read_only=True)
         current_sequence = result["events"]
 
     return [
