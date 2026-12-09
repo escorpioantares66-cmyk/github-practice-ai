@@ -1,6 +1,6 @@
 # F-03 N3 P1/P2 Implementation and Independent Review Package
 
-**Status:** Implementation prepared in this branch; independent reviews and live qualification remain pending.  
+**Status:** Implementation prepared in this branch; independent AI security reviews and live qualification remain pending.  
 **Base:** PR #64 reviewed implementation SHA `980e3c54c4c75749a116306a026136c60da3a34b`.  
 **Scope:** P1 policy templates and P2 broker boundary. No AWS resource, IAM attachment, bootstrap, deployment, or production operation is performed by this change.
 
@@ -19,7 +19,7 @@ The transaction adapter currently constructs only `Put` and `ConditionCheck` tra
 
 ### IAM policy generation provenance
 
-The repository source uses Python/boto3. The required `iam-policy-autopilot` route was attempted with `uvx iam-policy-autopilot@latest --version`, but package retrieval failed because the execution environment could not resolve PyPI. Installation/retry was therefore unavailable. The policy was prepared using the documented DynamoDB Service Authorization Reference fallback and must receive independent policy review before any attachment.
+The repository source uses Python/boto3. The required `iam-policy-autopilot` route was attempted with `uvx iam-policy-autopilot@latest --version`, but package retrieval failed because the execution environment could not resolve PyPI. Installation/retry was therefore unavailable. The policy was prepared using the documented DynamoDB Service Authorization Reference fallback and must pass the independent AI policy-review gate before any attachment.
 
 AWS documentation basis:
 - [Using IAM with DynamoDB transactions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis-iam.html): transaction Put/Update/Delete/Get members are authorized using underlying item-level permissions; ConditionCheck uses `dynamodb:ConditionCheckItem`; `dynamodb:EnclosingOperation` scopes transaction-only access.
@@ -27,7 +27,7 @@ AWS documentation basis:
 
 ### P1 review checklist
 
-Independent reviewer must:
+Each independent AI reviewer must:
 1. Validate every action name against the current Service Authorization Reference.
 2. Validate the table ARN resource scope and `dynamodb:EnclosingOperation` condition semantics.
 3. Confirm publisher explicit Deny prevents all transaction member writes, even if another policy grants them.
@@ -59,7 +59,7 @@ Static repository tests are supporting evidence only. They do not prove effectiv
 - This validator instance is pinned to one configured sandbox `store_id`. Whether v1 uses one broker per publisher/store or a multiplexed broker with explicit publisher-to-store authorization remains a P2-4 architecture decision; this change does not claim multi-store routing.
 - The production factory now composes `verify_sandbox_audit_log_from_s3` into every open-intent authorization. The verifier checks the local hash-chained sandbox audit history against both the current anchor's floor/candidate pins and the proposed floor/candidate pins, applies checkpoint freshness and the unanchored-suffix budget (including one reserved event for the pending transition), verifies the exact pinned candidate S3 version, and validates the proposed anchor's one-step monotonic advance from the independently read current DynamoDB anchor. The broker assumes the separately governed `PublicationIntentAuditVerifierRole` for this verification; that role grants only `s3:GetObject` on the floor, `s3:GetObjectVersion` on the candidate, and strongly consistent `dynamodb:GetItem` access to the anchor table. Its external ID is configured only in the broker workload. The verifier reads `SANDBOX_APPROVALS_DIR/audit.jsonl` from a read-only mount; startup fails closed if the absolute directory or audit file is absent. The publisher identity is never used for this verification. Publisher and custodian Ed25519 proof verification remains independently enforced by the broker's native verifier.
 - The runtime policy grants only `s3:GetObject` on the exact trusted-floor object ARN and `s3:GetObjectVersion` on the exact candidate object ARN. It grants no S3 list, write, delete, or bucket-administration permission.
-- The S3 action names are checked against the [AWS S3 Service Authorization Reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3.html); revalidate them during independent policy review and before attachment.
+- The S3 action names are checked against the [AWS S3 Service Authorization Reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3.html); revalidate them during independent AI policy review and before attachment.
 - The publisher policy explicitly denies **all S3 actions** on the exact trusted bucket ARN and both exact trust-object ARNs, even if another identity or bucket policy would otherwise grant access. It also denies assuming, passing, or changing the separately governed trust-store operator role. These Denies are scoped to the exact bucket, object, and operator role ARNs.
 
 `DynamoDBAnchorStore.advance` now requires an injected broker implementing `open_intent` and `commit_intent`. The former in-process transaction-adapter fallback has been removed from the publisher advancement path. The publisher performs read-only anchor reads and submits typed lifecycle requests to the broker. The broker must be configured with `make_anchor_advancement_validator(adapter, ...)` using its own S3 client/settings (or an independently reviewed equivalent); a permissive callback such as `lambda _: True` is test-only and is not an acceptable deployment configuration.
@@ -96,15 +96,28 @@ A shared host, shared privileged runtime identity, shared secret mount, exposed 
 
 The existing publication-intent transaction tests continue to exercise reservation/commit/fence/abandon invariants through a test-only in-process broker adapter. Production publisher code no longer constructs the DynamoDB transaction adapter.
 
-These tests do not establish host isolation, IAM trust correctness, absence of alternate credential providers, deployed network controls, or real DynamoDB outcomes. Those require independently reviewed configuration and Q1/Q2 evidence.
+These tests do not establish host isolation, IAM trust correctness, absence of alternate credential providers, deployed network controls, or real DynamoDB outcomes. Those require independent AI review of the configuration plus Q1/Q2 evidence; live qualification remains separately gated.
 
 ## Review and qualification status
 
-| Deliverable | Implementation evidence | Independent review | Live qualification |
+| Deliverable | Implementation evidence | Independent AI review | Live qualification |
 |---|---|---|---|
 | P1 — IAM policy split/correction | Policy templates and static tests in this branch | Pending | Not performed |
 | P2 — mTLS broker, publisher routing, signed proofs, and independent audit-history verification | Broker/client code, exact-version S3 validation, native publisher/custodian Ed25519 verification, assumed read-only audit verifier, and adversarial tests in this branch | Pending | Not performed |
 
-Request independent reviews against the exact PR head. Reviewers must inspect both policy templates, broker code, publisher integration, tests, and this document. Record reviewer identity, exact reviewed SHA, verdict, findings, and evidence links in Issue #63.
+### Formal independent AI review gate
 
-Do not mark P1 or P2 complete in Issue #63 until their independent reviews are accepted. Do not begin live Q1 testing until both are implemented, independently reviewed, and linked. No AWS operations or deployment authorization is implied.
+A mandatory human reviewer is not a release prerequisite. P1 and P2 must each pass independent AI security review before being marked complete in Issue #63.
+
+For each review cycle:
+1. Use at least two separate AI review runs with separate review contexts. Prefer different model families or providers; do not count two prompts to the same model in one shared context as independent reviews.
+2. Give each reviewer the same exact PR head SHA, acceptance criteria, relevant source files, tests, policy templates, and this review package. Reviewers must inspect the implementation rather than rely only on summaries or CI results.
+3. Require explicit coverage of threat model, trust boundaries, authorization and scope binding, cryptographic proof validation, replay/idempotency, lifecycle state transitions, transaction atomicity, request parsing, IAM least privilege, credential/workload separation, and test adequacy.
+4. Each reviewer must return a verdict (`PASS`, `PASS WITH NON-BLOCKING FINDINGS`, or `FAIL`), findings with severity, exact file/line or test evidence, exploit/precondition where applicable, and concrete remediation or rationale.
+5. Any unresolved critical/high finding, any disagreement about a potentially blocking issue, or any unreviewed changed file blocks acceptance. Resolve disagreements through a fresh targeted AI review; do not average conflicting verdicts.
+6. Record each AI tool/model and version when available, review-run identifier or dated transcript link, exact reviewed SHA, verdict, findings, and evidence links in Issue #63. Preserve the review artifacts so the decision is auditable.
+7. If the PR head changes after review, the previous verdict does not approve the new head. Re-review the new exact SHA; at minimum, both reviewers must assess the changed code and any affected security invariants.
+
+CI is necessary but not sufficient. AI review does not establish deployed AWS permissions, workload isolation, network controls, or real service behavior. Those remain live-qualification requirements and require separate explicit authorization. Human review may be added when useful, but is optional under this gate.
+
+Do not mark P1 or P2 complete in Issue #63 until the AI review gate is satisfied and its evidence is linked. Do not begin live Q1 testing until both are implemented, AI-reviewed, and linked. No AWS operations or deployment authorization is implied.
