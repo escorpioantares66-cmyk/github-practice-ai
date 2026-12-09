@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import socket
 import sys
 import threading
@@ -234,6 +233,28 @@ def test_production_factory_fails_before_bind(tmp_path, monkeypatch):
 def test_production_factory_rejects_writable_audit_mount_before_bind(tmp_path, monkeypatch):
     config = _production_config(tmp_path, monkeypatch)
     monkeypatch.setattr(security, "_is_read_only_mount", lambda _path: False)
+    with pytest.raises(security.TrustConfigurationError, match="read-only mounted"):
+        security.create_production_broker_server_from_config(config=config)
+
+
+def test_production_factory_rejects_symlinked_audit_file(tmp_path, monkeypatch):
+    config = _production_config(tmp_path, monkeypatch)
+    audit_file = tmp_path / "sandbox-approvals" / "audit.jsonl"
+    external_file = tmp_path / "external-audit.jsonl"
+    external_file.write_text("", encoding="utf-8")
+    audit_file.unlink()
+    audit_file.symlink_to(external_file)
+    with pytest.raises(security.TrustConfigurationError, match="read-only mounted"):
+        security.create_production_broker_server_from_config(config=config)
+
+
+def test_production_factory_checks_mount_for_each_audit_file(tmp_path, monkeypatch):
+    config = _production_config(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        security,
+        "_is_read_only_mount",
+        lambda path: not str(path).endswith("audit.jsonl"),
+    )
     with pytest.raises(security.TrustConfigurationError, match="read-only mounted"):
         security.create_production_broker_server_from_config(config=config)
 

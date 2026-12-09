@@ -1,13 +1,13 @@
 """Adversarial tests for the publication-intent broker boundary."""
 from __future__ import annotations
 
-from io import BytesIO
 import hashlib
 import socket
 import ssl
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 
 import pytest
 from cryptography import x509
