@@ -294,10 +294,11 @@ def test_audit_mount_read_only_detection_uses_most_specific_mount(tmp_path):
 
     # A read-only directory does not protect a nested file mount that is
     # independently remounted read-write.
+    audit_file_mount = str(audit_file.resolve()).replace(" ", "\\040")
     mountinfo.write_text(
         f"36 25 0:32 / {parent} ro,nosuid,nodev - ext4 /dev/root rw" + chr(10)
         + f"37 36 0:33 / {child} ro,nosuid,nodev - ext4 /dev/bind rw" + chr(10)
-        + f"38 37 0:34 / {str(audit_file.resolve())} rw,nosuid,nodev - ext4 /dev/file rw" + chr(10),
+        + f"38 37 0:34 / {audit_file_mount} rw,nosuid,nodev - ext4 /dev/file rw" + chr(10),
         encoding="utf-8",
     )
     assert module._is_read_only_mount(audit_dir, mountinfo_path=mountinfo) is True
