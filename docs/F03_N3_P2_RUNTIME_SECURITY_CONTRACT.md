@@ -99,7 +99,8 @@ There must be one documented production composition path. It must construct, rat
 2. the independently configured custodian registry loader and native Ed25519 custodian verifier;
 3. the trusted S3 floor/candidate validator using broker-owned configuration and the required read-only S3 client;
 4. the DynamoDB transaction adapter wired to those verifiers;
-5. the separately assumed read-only audit verifier role, which executes `verify_sandbox_audit_log_from_s3` against the mounted audit chain, exact S3 checkpoint version, trusted floor, and monotonic anchor before an intent reservation;\n6. the broker server with the mandatory certificate-scope registry.
+5. the separately assumed read-only audit verifier role, which executes `verify_sandbox_audit_log_from_s3` against the mounted audit chain, exact S3 checkpoint version, trusted floor, and monotonic anchor before an intent reservation;
+6. the broker server with the mandatory certificate-scope registry.
 
 The composition path is `create_production_broker_server_from_config(config=...)`. It takes settings only (no adapter, client or callback) and returns a bound server; the caller runs `serve_forever()`. The caller must load the dictionary from broker-owned configuration. Exactly these keys are required: `host`, `port`, `server_cert_file`, `server_key_file`, `client_ca_file`, `publisher_registry_file`, `custodian_registry_file`, `scope_registry_file`, `aws_region`, `anchor_table`, `intent_table`, `checkpoint_bucket`, `checkpoint_key`, `trusted_floor_key`, `store_id`, `max_future_skew_seconds`, `audit_verifier_role_arn`, `audit_verifier_external_id`, `audit_max_age_seconds`, `audit_max_unanchored_suffix`. `SANDBOX_APPROVALS_DIR` must be an absolute path to a read-only mounted directory containing the authoritative `audit.jsonl` file.
 
