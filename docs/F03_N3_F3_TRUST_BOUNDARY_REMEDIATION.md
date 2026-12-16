@@ -155,7 +155,7 @@ This follow-up adds:
 - Explicit domain-separation tests.
 - A test that advances beyond the modeled 10-minute client-request-token window and asserts durable recovery does not issue a second transaction.
 
-The proof schema change is versioned as schema v1 only within this still-unreleased implementation branch. Before any consumer signs or verifies this updated contract, all producer/consumer implementations must be updated together and reviewed at the same exact head. Do not mix old ten-claim proofs with the new eleven-claim schema.
+The authority-bound proof contract is explicitly versioned as schema v2; publisher/custodian registry and certificate-scope documents remain schema v1. Before any consumer signs or verifies this updated contract, all producer/consumer implementations must be updated together and reviewed at the same exact head. Do not mix old ten-claim proofs with the new eleven-claim schema.
 
 ## 5. Remaining findings — non-deployment work
 
