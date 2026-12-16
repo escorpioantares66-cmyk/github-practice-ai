@@ -55,6 +55,7 @@ def _registry(role, kid, public_key, status="active"):
 def _claims():
     return {
         "action": "commit",
+        "authority": "sandbox",
         "store_id": "store-1",
         "intent_id": "intent-1",
         "expected_generation": 4,
@@ -116,6 +117,7 @@ def test_native_verifier_accepts_two_independent_signatures_over_same_claims():
         proof,
         expected_claims={
             "action": "commit",
+            "authority": "sandbox",
             "store_id": "store-1",
             "intent_id": "intent-1",
             "expected_generation": 4,
@@ -396,3 +398,41 @@ def test_every_schema_boundary_requires_exact_integer_one(schema_version):
         with pytest.raises((ValueError, RuntimeError)):
             verify(proof)
 
+
+
+def test_trust_registry_key_mapping_is_immutable():
+    module = _security_module()
+    public_key = _public_key(Ed25519PrivateKey.generate())
+    registry = module.TrustRegistry.from_json(
+        _registry("publisher", "publisher-1", public_key),
+        expected_role="publisher",
+    )
+    replacement = module.TrustRegistry.from_json(
+        _registry(
+            "publisher", "replacement",
+            _public_key(Ed25519PrivateKey.generate()),
+        ),
+        expected_role="publisher",
+    ).keys["replacement"]
+    with pytest.raises(TypeError):
+        registry.keys["publisher-1"] = replacement
+
+
+def test_file_loader_rejects_shared_publisher_and_custodian_key_material(tmp_path):
+    module = _security_module()
+    shared_public_key = _public_key(Ed25519PrivateKey.generate())
+    publisher_path = tmp_path / "publisher.json"
+    custodian_path = tmp_path / "custodian.json"
+    publisher_path.write_text(
+        _registry("publisher", "publisher-1", shared_public_key),
+        encoding="utf-8",
+    )
+    custodian_path.write_text(
+        _registry("custodian", "custodian-1", shared_public_key),
+        encoding="utf-8",
+    )
+    with pytest.raises(module.TrustConfigurationError, match="overlaps"):
+        module.load_transition_trust_registries(
+            publisher_path=publisher_path,
+            custodian_path=custodian_path,
+        )
