@@ -55,6 +55,11 @@ def _is_schema_v1(value: Any) -> bool:
     return type(value) is int and value == 1
 
 
+def _is_schema_v2(value: Any) -> bool:
+    """Accept only the JSON integer 2 for the authority-bound proof envelope."""
+    return type(value) is int and value == 2
+
+
 def _canonical(value: Any) -> bytes:
     try:
         return json.dumps(
@@ -247,7 +252,7 @@ class Ed25519TransitionProofVerifier:
         if not isinstance(proof, dict) or set(proof) != _PROOF_FIELDS:
             raise TrustConfigurationError("transition proof envelope schema is invalid")
         if (
-            not _is_schema_v1(proof["schema_version"])
+            not _is_schema_v2(proof["schema_version"])
         ):
             raise TrustConfigurationError("transition proof schema version is unsupported")
         claims = proof.get("claims")
@@ -283,7 +288,7 @@ class Ed25519TransitionProofVerifier:
         if not isinstance(proof, dict) or set(proof) != _PROOF_FIELDS:
             raise TrustConfigurationError("transition proof envelope schema is invalid")
         if (
-            not _is_schema_v1(proof["schema_version"])
+            not _is_schema_v2(proof["schema_version"])
             or not isinstance(proof["claims"], dict)
             or set(proof["claims"]) != _CLAIM_FIELDS
         ):
