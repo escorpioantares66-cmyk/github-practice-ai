@@ -380,7 +380,7 @@ def test_production_server_enforces_signed_lifecycle_transitions_over_mtls(
         # Fence: invalid custodian signature is denied over mTLS with no
         # transaction; the correctly signed proof completes the transition.
         fence_claims = {
-            "action": "fence", "store_id": store_id,
+            "action": "fence", "authority": "sandbox", "store_id": store_id,
             "intent_id": payload["intent_id"], "expected_generation": 1,
             "transition_version": reservation["transition_version"],
             "fencing_token": reservation["fencing_token"],
@@ -445,7 +445,7 @@ def test_production_server_enforces_signed_lifecycle_transitions_over_mtls(
         assert commit_reservation["status"] == "OPEN"
         assert len(dynamo.transactions) == 4
         claims = {
-            "action": "commit", "store_id": store_id,
+            "action": "commit", "authority": "sandbox", "store_id": store_id,
             "intent_id": commit_payload["intent_id"], "expected_generation": 1,
             "transition_version": commit_reservation["transition_version"],
             "fencing_token": commit_reservation["fencing_token"],
