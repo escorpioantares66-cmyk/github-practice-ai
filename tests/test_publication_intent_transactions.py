@@ -789,7 +789,8 @@ def test_publisher_policy_is_read_only_and_denies_transaction_members():
 
 
 
-def test_transition_proof_is_bound_to_persisted_authority():
+@pytest.mark.parametrize("action", ["commit", "fence", "abandon"])
+def test_transition_proof_is_bound_to_persisted_authority(action):
     adapter, client = make_adapter()
     client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
     adapter.open_intent(
@@ -797,12 +798,27 @@ def test_transition_proof_is_bound_to_persisted_authority():
         expected_generation=4, expected_anchor_json='{"generation":4}',
         proposed_anchor={"generation":5},
     )
-    proof = proof_for(client, "authority-bound", "fence")
-    proof["claims"]["authority"] = "other-authority"
-    with pytest.raises(IntentUnavailable, match="claims schema|scope"):
+    if action == "abandon":
         adapter.fence_intent(
-            store_id="s1", intent_id="authority-bound", proof=proof
+            store_id="s1", intent_id="authority-bound",
+            proof=proof_for(client, "authority-bound", "fence"),
         )
+    proof = proof_for(client, "authority-bound", action)
+    proof["claims"]["authority"] = "other-authority"
+    with pytest.raises(IntentUnavailable, match="scope"):
+        if action == "commit":
+            adapter.commit_intent(
+                store_id="s1", intent_id="authority-bound",
+                expected_generation=4, proof=proof,
+            )
+        elif action == "fence":
+            adapter.fence_intent(
+                store_id="s1", intent_id="authority-bound", proof=proof
+            )
+        else:
+            adapter.abandon_intent(
+                store_id="s1", intent_id="authority-bound", proof=proof
+            )
 
 
 def test_open_recovery_does_not_reissue_transaction_after_token_window_expiry():
