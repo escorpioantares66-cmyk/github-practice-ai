@@ -85,7 +85,7 @@ The production topology remains one broker workload per `(authority, store_id)`.
 - Exact replay is accepted only where the durable state machine explicitly allows the exact stored proof; changed proof content is rejected.
 - Rejected proofs do not mutate the intent, pointer or anchor.
 
-**Relevant tests:** proof scope/freshness tests, fencing-token and transition-version mismatch tests, replay tests, and production lifecycle tests.
+**Relevant tests:** proof scope/freshness tests, fencing-token and transition-version mismatch tests, `test_transaction_adapter_rejects_non_v2_proof_before_verifier_calls`, replay tests, and production lifecycle tests.
 
 ### F3-TB-04 — Broker does not hold signing authority
 
