@@ -55,6 +55,7 @@ def _registry(role, kid, public_key, status="active"):
 def _claims():
     return {
         "action": "commit",
+        "authority": "sandbox",
         "store_id": "store-1",
         "intent_id": "intent-1",
         "expected_generation": 4,
@@ -69,7 +70,7 @@ def _claims():
 
 def _proof(claims, publisher_key, custodian_key):
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "claims": claims,
         "publisher_signature": {
             "alg": "Ed25519",
@@ -116,6 +117,7 @@ def test_native_verifier_accepts_two_independent_signatures_over_same_claims():
         proof,
         expected_claims={
             "action": "commit",
+            "authority": "sandbox",
             "store_id": "store-1",
             "intent_id": "intent-1",
             "expected_generation": 4,
@@ -352,12 +354,10 @@ def test_production_factory_rejects_missing_trust_or_scope_configuration_before_
         )
 
 @pytest.mark.parametrize("schema_version", [1.0, True, "1", 2])
-def test_every_schema_boundary_requires_exact_integer_one(schema_version):
+def test_trust_registry_and_scope_schema_require_exact_integer_one(schema_version):
     module = _security_module()
     publisher_key = Ed25519PrivateKey.generate()
-    custodian_key = Ed25519PrivateKey.generate()
     publisher_public = _public_key(publisher_key)
-    custodian_public = _public_key(custodian_key)
 
     registry = json.loads(_registry("publisher", "publisher-1", publisher_public))
     registry["schema_version"] = schema_version
@@ -376,18 +376,23 @@ def test_every_schema_boundary_requires_exact_integer_one(schema_version):
     with pytest.raises((ValueError, RuntimeError)):
         module.CertificateScopeRegistry.from_json(json.dumps(scope_registry))
 
+
+@pytest.mark.parametrize("schema_version", [1, 2.0, True, "2", 3])
+def test_transition_proof_schema_requires_exact_integer_two(schema_version):
+    module = _security_module()
+    publisher_key = Ed25519PrivateKey.generate()
+    custodian_key = Ed25519PrivateKey.generate()
     publisher = module.TrustRegistry.from_json(
-        _registry("publisher", "publisher-1", publisher_public),
+        _registry("publisher", "publisher-1", _public_key(publisher_key)),
         expected_role="publisher",
     )
     custodian = module.TrustRegistry.from_json(
-        _registry("custodian", "custodian-1", custodian_public),
+        _registry("custodian", "custodian-1", _public_key(custodian_key)),
         expected_role="custodian",
     )
     verifier = _verifier(publisher, custodian)
     proof = _proof(_claims(), publisher_key, custodian_key)
     proof["schema_version"] = schema_version
-
     for verify in (
         verifier.verify,
         verifier.verify_publisher,
@@ -396,3 +401,135 @@ def test_every_schema_boundary_requires_exact_integer_one(schema_version):
         with pytest.raises((ValueError, RuntimeError)):
             verify(proof)
 
+
+
+def test_trust_registry_key_mapping_is_immutable():
+    module = _security_module()
+    public_key = _public_key(Ed25519PrivateKey.generate())
+    registry = module.TrustRegistry.from_json(
+        _registry("publisher", "publisher-1", public_key),
+        expected_role="publisher",
+    )
+    replacement = module.TrustRegistry.from_json(
+        _registry(
+            "publisher", "replacement",
+            _public_key(Ed25519PrivateKey.generate()),
+        ),
+        expected_role="publisher",
+    ).keys["replacement"]
+    with pytest.raises(TypeError):
+        registry.keys["publisher-1"] = replacement
+
+
+def test_file_loader_rejects_shared_publisher_and_custodian_key_material(tmp_path):
+    module = _security_module()
+    shared_public_key = _public_key(Ed25519PrivateKey.generate())
+    publisher_path = tmp_path / "publisher.json"
+    custodian_path = tmp_path / "custodian.json"
+    publisher_path.write_text(
+        _registry("publisher", "publisher-1", shared_public_key),
+        encoding="utf-8",
+    )
+    custodian_path.write_text(
+        _registry("custodian", "custodian-1", shared_public_key),
+        encoding="utf-8",
+    )
+    with pytest.raises(module.TrustConfigurationError, match="overlaps"):
+        module.load_transition_trust_registries(
+            publisher_path=publisher_path,
+            custodian_path=custodian_path,
+        )
+
+
+@pytest.mark.parametrize(
+    ("role", "domain"),
+    [
+        ("publisher", DOMAIN_CUSTODIAN),
+        ("custodian", DOMAIN_PUBLISHER),
+    ],
+)
+def test_role_signature_rejects_the_other_roles_domain_separation(role, domain):
+    module = _security_module()
+    publisher_key = Ed25519PrivateKey.generate()
+    custodian_key = Ed25519PrivateKey.generate()
+    publisher = module.TrustRegistry.from_json(
+        _registry("publisher", "publisher-1", _public_key(publisher_key)),
+        expected_role="publisher",
+    )
+    custodian = module.TrustRegistry.from_json(
+        _registry("custodian", "custodian-1", _public_key(custodian_key)),
+        expected_role="custodian",
+    )
+    claims = _claims()
+    proof = _proof(claims, publisher_key, custodian_key)
+    if role == "publisher":
+        proof["publisher_signature"]["signature"] = _b64url(
+            publisher_key.sign(domain + _canonical(claims))
+        )
+        verify = _verifier(publisher, custodian).verify_publisher
+    else:
+        proof["custodian_signature"]["signature"] = _b64url(
+            custodian_key.sign(domain + _canonical(claims))
+        )
+        verify = _verifier(publisher, custodian).verify_custodian
+    with pytest.raises(module.TrustConfigurationError, match="signature verification failed"):
+        verify(proof)
+
+
+def test_trust_registry_direct_constructor_copies_and_freezes_mapping():
+    module = _security_module()
+    loaded = module.TrustRegistry.from_json(
+        _registry(
+            "publisher", "publisher-1",
+            _public_key(Ed25519PrivateKey.generate()),
+        ),
+        expected_role="publisher",
+    )
+    supplied = dict(loaded.keys)
+    registry = module.TrustRegistry("publisher", supplied)
+    supplied.clear()
+    assert "publisher-1" in registry.keys
+    with pytest.raises(TypeError):
+        registry.keys["replacement"] = loaded.keys["publisher-1"]
+
+
+@pytest.mark.parametrize("authority", [True, "", "invalid authority", None])
+def test_native_verifier_rejects_malformed_authority_claim(authority):
+    module = _security_module()
+    publisher_key = Ed25519PrivateKey.generate()
+    custodian_key = Ed25519PrivateKey.generate()
+    publisher = module.TrustRegistry.from_json(
+        _registry("publisher", "publisher-1", _public_key(publisher_key)),
+        expected_role="publisher",
+    )
+    custodian = module.TrustRegistry.from_json(
+        _registry("custodian", "custodian-1", _public_key(custodian_key)),
+        expected_role="custodian",
+    )
+    claims = {**_claims(), "authority": authority}
+    proof = _proof(claims, publisher_key, custodian_key)
+    verifier = _verifier(publisher, custodian)
+    with pytest.raises(module.TrustConfigurationError, match="invalid authority claim"):
+        verifier.verify_publisher(proof)
+
+
+def test_authority_claim_is_covered_by_both_role_signatures():
+    module = _security_module()
+    publisher_key = Ed25519PrivateKey.generate()
+    custodian_key = Ed25519PrivateKey.generate()
+    publisher = module.TrustRegistry.from_json(
+        _registry("publisher", "publisher-1", _public_key(publisher_key)),
+        expected_role="publisher",
+    )
+    custodian = module.TrustRegistry.from_json(
+        _registry("custodian", "custodian-1", _public_key(custodian_key)),
+        expected_role="custodian",
+    )
+    proof = _proof(_claims(), publisher_key, custodian_key)
+    proof["claims"]["authority"] = "other-authority"
+    verifier = _verifier(publisher, custodian)
+    for verify in (verifier.verify_publisher, verifier.verify_custodian):
+        with pytest.raises(
+            module.TrustConfigurationError, match="signature verification failed"
+        ):
+            verify(proof)

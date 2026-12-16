@@ -128,6 +128,7 @@ def proof_for(client, intent_id, action, *, token=None, proof_id=None):
         token = int(item.get("fenced_token", item["fencing_token"])["N"])
     claims = {
         "action": action,
+        "authority": item["authority"]["S"],
         "store_id": "s1",
         "intent_id": intent_id,
         "expected_generation": int(item["expected_generation"]["N"]),
@@ -139,6 +140,7 @@ def proof_for(client, intent_id, action, *, token=None, proof_id=None):
         "nonce": f"nonce-{action}-{intent_id}",
     }
     return {
+        "schema_version": 2,
         "claims": claims,
         "signature_valid": True,
         "custodian_verified": True,
@@ -451,14 +453,19 @@ def test_anchor_store_advance_uses_reserved_token_and_atomic_transaction(monkeyp
     )
     def issue(reservation):
         claims = {
-            "action": "commit", "store_id": "s1", "intent_id": "intent-1",
+            "action": "commit", "authority": "sandbox", "store_id": "s1", "intent_id": "intent-1",
             "expected_generation": 1, "transition_version": reservation["transition_version"],
             "fencing_token": reservation["fencing_token"],
             "anchor_sha256": reservation["anchor_sha256"],
             "proposed_anchor_sha256": reservation["proposed_anchor_sha256"],
             "issued_at": int(time.time()), "nonce": "commit-proof-1",
         }
-        return {"claims": claims, "signature_valid": True, "custodian_verified": True}
+        return {
+            "schema_version": 2,
+            "claims": claims,
+            "signature_valid": True,
+            "custodian_verified": True,
+        }
     advanced = store.advance(
         current, floor1, authority="sandbox", store_id="s1",
         candidate_checkpoint=envelope(floor1), intent_id="intent-1",
@@ -785,3 +792,134 @@ def test_publisher_policy_is_read_only_and_denies_transaction_members():
     assert "BrokerWorkloadPrincipalArn" in role
     assert "sts:ExternalId" in role
     assert "BrokerRuntimePolicyArn" in role
+
+
+
+@pytest.mark.parametrize("action", ["commit", "fence", "abandon"])
+def test_transition_proof_is_bound_to_persisted_authority(action):
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(
+        authority="sandbox", store_id="s1", intent_id="authority-bound",
+        expected_generation=4, expected_anchor_json='{"generation":4}',
+        proposed_anchor={"generation":5},
+    )
+    if action == "abandon":
+        adapter.fence_intent(
+            store_id="s1", intent_id="authority-bound",
+            proof=proof_for(client, "authority-bound", "fence"),
+        )
+    proof = proof_for(client, "authority-bound", action)
+    proof["claims"]["authority"] = "other-authority"
+    with pytest.raises(IntentUnavailable, match="scope"):
+        if action == "commit":
+            adapter.commit_intent(
+                store_id="s1", intent_id="authority-bound",
+                expected_generation=4, proof=proof,
+            )
+        elif action == "fence":
+            adapter.fence_intent(
+                store_id="s1", intent_id="authority-bound", proof=proof
+            )
+        else:
+            adapter.abandon_intent(
+                store_id="s1", intent_id="authority-bound", proof=proof
+            )
+
+
+def test_open_recovery_does_not_reissue_transaction_after_token_window_expiry():
+    class ExpiringRequestTokenDynamo:
+        def __init__(self, inner):
+            self.inner = inner
+            self.now = 0
+            self.token_times = {}
+            self.transact_calls = 0
+
+        def __getattr__(self, name):
+            return getattr(self.inner, name)
+
+        def get_item(self, **kwargs):
+            return self.inner.get_item(**kwargs)
+
+        def transact_write_items(self, *, TransactItems, ClientRequestToken=None):
+            self.transact_calls += 1
+            previous = self.token_times.get(ClientRequestToken)
+            if previous is not None and self.now - previous < 600:
+                return {"ResponseMetadata": {"HTTPStatusCode": 200}}
+            self.token_times[ClientRequestToken] = self.now
+            return self.inner.transact_write_items(
+                TransactItems=TransactItems,
+                ClientRequestToken=ClientRequestToken,
+            )
+
+    inner = DeterministicDynamo()
+    client = ExpiringRequestTokenDynamo(inner)
+    adapter, _ = make_adapter(client)
+    inner.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    inner.fail_after_transaction = True
+
+    first = adapter.open_intent(
+        authority="sandbox", store_id="s1", intent_id="expired-token-window",
+        expected_generation=4, expected_anchor_json='{"generation":4}',
+        proposed_anchor={"generation":5},
+    )
+    assert first["status"] == "OPEN"
+    assert len(inner.transactions) == 1
+
+    client.now = 601
+    second = adapter.open_intent(
+        authority="sandbox", store_id="s1", intent_id="expired-token-window",
+        expected_generation=4, expected_anchor_json='{"generation":4}',
+        proposed_anchor={"generation":5},
+    )
+    assert second == first
+    assert client.transact_calls == 1
+    assert len(inner.transactions) == 1
+
+
+def test_transition_proof_fails_closed_when_durable_authority_is_missing():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(
+        authority="sandbox", store_id="s1", intent_id="missing-authority",
+        expected_generation=4, expected_anchor_json='{"generation":4}',
+        proposed_anchor={"generation":5},
+    )
+    key = ("intents", (("intent_id", "missing-authority"), ("store_id", "s1")))
+    proof = proof_for(client, "missing-authority", "fence")
+    del client.items[key]["authority"]
+    before = len(client.transactions)
+    with pytest.raises(IntentUnavailable, match="durable intent authority"):
+        adapter.fence_intent(
+            store_id="s1", intent_id="missing-authority", proof=proof
+        )
+    assert len(client.transactions) == before
+
+
+@pytest.mark.parametrize("schema_version", [1, 999, True, 2.0])
+def test_transaction_adapter_rejects_non_v2_proof_before_verifier_calls(schema_version):
+    client = DeterministicDynamo()
+    verifier_calls = []
+    adapter = IntentTransactionAdapter(
+        client,
+        anchor_table="anchor",
+        intent_table="intents",
+        proof_verifier=lambda proof: verifier_calls.append("publisher") or True,
+        custodian_verifier=lambda proof: verifier_calls.append("custodian") or True,
+        clock=lambda: 100,
+    )
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(
+        authority="sandbox", store_id="s1", intent_id="schema-bound",
+        expected_generation=4, expected_anchor_json='{"generation":4}',
+        proposed_anchor={"generation":5},
+    )
+    proof = proof_for(client, "schema-bound", "fence")
+    proof["schema_version"] = schema_version
+    before = len(client.transactions)
+    with pytest.raises(IntentUnavailable, match="schema version"):
+        adapter.fence_intent(
+            store_id="s1", intent_id="schema-bound", proof=proof
+        )
+    assert verifier_calls == []
+    assert len(client.transactions) == before

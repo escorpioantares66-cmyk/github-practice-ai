@@ -2,9 +2,9 @@ name: ci-hardened-v1.1
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, security/f03-n3-trust-boundary-assurance]
   pull_request:
-    branches: [main, security/approval-f01-f02-remediation, security/f03-atomic-intent-fencing, security/f03-n3-p1-p2-enforcement, security/f03-n3-review-remediation]
+    branches: [main, security/approval-f01-f02-remediation, security/f03-atomic-intent-fencing, security/f03-n3-p1-p2-enforcement, security/f03-n3-review-remediation, security/f03-n3-p2-runtime-authorization]
 
 permissions:
   contents: read

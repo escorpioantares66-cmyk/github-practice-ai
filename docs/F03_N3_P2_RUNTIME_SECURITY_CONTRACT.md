@@ -23,9 +23,10 @@ The proof object has exactly these top-level fields:
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "claims": {
     "action": "commit",
+    "authority": "sandbox",
     "store_id": "store-1",
     "intent_id": "intent-1",
     "expected_generation": 4,
@@ -49,7 +50,7 @@ The proof object has exactly these top-level fields:
 }
 ```
 
-The `claims` object has exactly the ten fields shown above. The action must be one of `commit`, `fence`, or `abandon`. Claim types are strict: booleans are not integers; IDs follow the existing broker ID grammar; digests are lowercase SHA-256 hex; timestamps are integer Unix seconds; nonce is a non-empty valid ID.
+The proof envelope is schema version 2. The `claims` object has exactly the eleven fields shown above. Registry and certificate-scope documents remain schema version 1. The action must be one of `commit`, `fence`, or `abandon`. Claim types are strict: booleans are not integers; IDs follow the existing broker ID grammar; digests are lowercase SHA-256 hex; timestamps are integer Unix seconds; nonce is a non-empty valid ID.
 
 Both signers sign the same canonical claims bytes, but use different domain-separation prefixes:
 
@@ -64,7 +65,7 @@ The broker verifies each signature independently using its corresponding registr
 
 The broker and transaction adapter retain the existing proof-age limit (60 seconds by default) and trusted clock requirements. Reject future-issued proofs, expired proofs, malformed nonces, and invalid claims before any mutation.
 
-For every transition, compare all security-relevant claims against durable intent state and the requested operation: action, store, intent, expected generation, transition version, fencing token, expected-anchor digest, and proposed-anchor digest. Do not treat a valid signature as authorization to change scope.
+For every transition, compare all security-relevant claims against durable intent state and the requested operation: action, authority, store, intent, expected generation, transition version, fencing token, expected-anchor digest, and proposed-anchor digest. Authority is copied from the durable intent record; it is not caller-selectable at transition time. Do not treat a valid signature as authorization to change scope.
 
 Replay behavior remains bounded by the existing durable state machine and stored proof identity. A replay is acceptable only where the existing idempotent transition semantics explicitly permit the exact same proof; a different proof or changed claims cannot reuse the operation.
 
