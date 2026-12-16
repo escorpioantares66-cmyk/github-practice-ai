@@ -14,7 +14,8 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from types import MappingProxyType
+from typing import Any, Callable, Mapping
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -28,7 +29,7 @@ _PROOF_FIELDS = {
     "schema_version", "claims", "publisher_signature", "custodian_signature"
 }
 _CLAIM_FIELDS = {
-    "action", "store_id", "intent_id", "expected_generation",
+    "action", "authority", "store_id", "intent_id", "expected_generation",
     "transition_version", "fencing_token", "anchor_sha256",
     "proposed_anchor_sha256", "issued_at", "nonce",
 }
@@ -85,7 +86,7 @@ def _check_claim_types(claims: dict[str, Any]) -> None:
         or claims["action"] not in {"commit", "fence", "abandon"}
     ):
         raise TrustConfigurationError("transition action is invalid")
-    for field in ("store_id", "intent_id", "nonce"):
+    for field in ("authority", "store_id", "intent_id", "nonce"):
         if not isinstance(claims[field], str) or not _ID.fullmatch(claims[field]):
             raise TrustConfigurationError(f"invalid {field} claim")
     for field in (
@@ -124,7 +125,7 @@ class TrustedEd25519Key:
 @dataclass(frozen=True)
 class TrustRegistry:
     role: str
-    keys: dict[str, TrustedEd25519Key]
+    keys: Mapping[str, TrustedEd25519Key]
 
     @classmethod
     def from_json(cls, document: str | bytes, *, expected_role: str) -> TrustRegistry:
@@ -165,7 +166,7 @@ class TrustRegistry:
                 raise TrustConfigurationError("duplicate public key material")
             material_seen.add(raw_key)
             keys[kid] = TrustedEd25519Key(kid, raw_key, entry["status"])
-        return cls(expected_role, keys)
+        return cls(expected_role, MappingProxyType(keys))
 
     @classmethod
     def from_file(cls, path: str | Path, *, expected_role: str) -> TrustRegistry:
