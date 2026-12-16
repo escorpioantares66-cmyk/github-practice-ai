@@ -95,8 +95,18 @@ class IntentTransactionAdapter:
         except Exception as exc:
             raise IntentUnavailable("consistent intent/anchor read failed") from exc
 
+    @staticmethod
+    def _require_proof_schema_v2(proof: Any) -> None:
+        if (
+            not isinstance(proof, dict)
+            or type(proof.get("schema_version")) is not int
+            or proof["schema_version"] != 2
+        ):
+            raise IntentUnavailable("transition proof schema version is unsupported")
+
     def _verify_proof(self, proof: dict[str, Any], expected_claims: dict[str, Any]) -> str:
-        claims = proof.get("claims") if isinstance(proof, dict) else None
+        self._require_proof_schema_v2(proof)
+        claims = proof.get("claims")
         required = {
             "action", "authority", "store_id", "intent_id", "expected_generation",
             "transition_version", "fencing_token", "anchor_sha256", "proposed_anchor_sha256",
@@ -135,6 +145,7 @@ class IntentTransactionAdapter:
         self, proof: dict[str, Any], *, stored_proof_json: str | None,
         stored_proof_id: str | None,
     ) -> bool:
+        self._require_proof_schema_v2(proof)
         if not stored_proof_json or not stored_proof_id:
             return False
         if _canonical(proof) != stored_proof_json or _proof_id(proof) != stored_proof_id:
