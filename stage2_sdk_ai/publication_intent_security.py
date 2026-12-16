@@ -133,6 +133,11 @@ class TrustRegistry:
     role: str
     keys: Mapping[str, TrustedEd25519Key]
 
+    def __post_init__(self) -> None:
+        # Freeze even direct constructor inputs; a frozen dataclass alone does
+        # not make a caller-supplied dict immutable.
+        object.__setattr__(self, "keys", MappingProxyType(dict(self.keys)))
+
     @classmethod
     def from_json(cls, document: str | bytes, *, expected_role: str) -> TrustRegistry:
         if expected_role not in {"publisher", "custodian"}:
