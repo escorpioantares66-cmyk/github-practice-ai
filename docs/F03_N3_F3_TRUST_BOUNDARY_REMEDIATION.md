@@ -45,7 +45,7 @@ The production topology remains one broker workload per `(authority, store_id)`.
 - Wrong-role registry, wrong algorithm, malformed key/signature encoding, duplicate IDs/material, revoked keys, unknown IDs, extra fields and altered claims all fail closed.
 - Attempting to replace a key in a loaded registry raises `TypeError`.
 
-**Relevant tests:** `test_native_verifier_accepts_two_independent_signatures_over_same_claims`, `test_native_verifier_rejects_invalid_or_cross_role_proofs`, `test_role_signature_rejects_the_other_roles_domain_separation`, `test_trust_registry_rejects_duplicate_key_ids_and_material`, `test_file_loader_rejects_shared_publisher_and_custodian_key_material`, and `test_trust_registry_key_mapping_is_immutable`.
+**Relevant tests:** `test_native_verifier_accepts_two_independent_signatures_over_same_claims`, `test_native_verifier_rejects_invalid_or_cross_role_proofs`, `test_role_signature_rejects_the_other_roles_domain_separation`, `test_trust_registry_rejects_duplicate_key_ids_and_material`, `test_file_loader_rejects_shared_publisher_and_custodian_key_material`, and `test_trust_registry_key_mapping_is_immutable`, plus `test_trust_registry_direct_constructor_copies_and_freezes_mapping`.
 
 ### F3-TB-02 — Cryptographic scope includes authority
 
