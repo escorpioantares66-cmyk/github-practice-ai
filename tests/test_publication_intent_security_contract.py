@@ -436,3 +436,38 @@ def test_file_loader_rejects_shared_publisher_and_custodian_key_material(tmp_pat
             publisher_path=publisher_path,
             custodian_path=custodian_path,
         )
+
+
+@pytest.mark.parametrize(
+    ("role", "domain"),
+    [
+        ("publisher", DOMAIN_CUSTODIAN),
+        ("custodian", DOMAIN_PUBLISHER),
+    ],
+)
+def test_role_signature_rejects_the_other_roles_domain_separation(role, domain):
+    module = _security_module()
+    publisher_key = Ed25519PrivateKey.generate()
+    custodian_key = Ed25519PrivateKey.generate()
+    publisher = module.TrustRegistry.from_json(
+        _registry("publisher", "publisher-1", _public_key(publisher_key)),
+        expected_role="publisher",
+    )
+    custodian = module.TrustRegistry.from_json(
+        _registry("custodian", "custodian-1", _public_key(custodian_key)),
+        expected_role="custodian",
+    )
+    claims = _claims()
+    proof = _proof(claims, publisher_key, custodian_key)
+    if role == "publisher":
+        proof["publisher_signature"]["signature"] = _b64url(
+            publisher_key.sign(domain + _canonical(claims))
+        )
+        verify = _verifier(publisher, custodian).verify_publisher
+    else:
+        proof["custodian_signature"]["signature"] = _b64url(
+            custodian_key.sign(domain + _canonical(claims))
+        )
+        verify = _verifier(publisher, custodian).verify_custodian
+    with pytest.raises(module.TrustConfigurationError, match="signature verification failed"):
+        verify(proof)
