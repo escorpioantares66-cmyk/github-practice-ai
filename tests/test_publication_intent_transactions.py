@@ -859,16 +859,18 @@ def test_open_recovery_does_not_reissue_transaction_after_token_window_expiry():
     inner.fail_after_transaction = True
 
     first = adapter.open_intent(
-        store_id="s1", intent_id="expired-token-window", expected_generation=4,
-        expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
+        authority="sandbox", store_id="s1", intent_id="expired-token-window",
+        expected_generation=4, expected_anchor_json='{"generation":4}',
+        proposed_anchor={"generation":5},
     )
     assert first["status"] == "OPEN"
     assert len(inner.transactions) == 1
 
     client.now = 601
     second = adapter.open_intent(
-        store_id="s1", intent_id="expired-token-window", expected_generation=4,
-        expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
+        authority="sandbox", store_id="s1", intent_id="expired-token-window",
+        expected_generation=4, expected_anchor_json='{"generation":4}',
+        proposed_anchor={"generation":5},
     )
     assert second == first
     assert client.transact_calls == 1
