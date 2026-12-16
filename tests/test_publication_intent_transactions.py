@@ -460,7 +460,12 @@ def test_anchor_store_advance_uses_reserved_token_and_atomic_transaction(monkeyp
             "proposed_anchor_sha256": reservation["proposed_anchor_sha256"],
             "issued_at": int(time.time()), "nonce": "commit-proof-1",
         }
-        return {"schema_version": 2, "claims": claims, "signature_valid": True, "custodian_verified": True}
+        return {
+            "schema_version": 2,
+            "claims": claims,
+            "signature_valid": True,
+            "custodian_verified": True,
+        }
     advanced = store.advance(
         current, floor1, authority="sandbox", store_id="s1",
         candidate_checkpoint=envelope(floor1), intent_id="intent-1",
