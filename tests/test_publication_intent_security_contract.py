@@ -70,7 +70,7 @@ def _claims():
 
 def _proof(claims, publisher_key, custodian_key):
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "claims": claims,
         "publisher_signature": {
             "alg": "Ed25519",
@@ -354,12 +354,10 @@ def test_production_factory_rejects_missing_trust_or_scope_configuration_before_
         )
 
 @pytest.mark.parametrize("schema_version", [1.0, True, "1", 2])
-def test_every_schema_boundary_requires_exact_integer_one(schema_version):
+def test_trust_registry_and_scope_schema_require_exact_integer_one(schema_version):
     module = _security_module()
     publisher_key = Ed25519PrivateKey.generate()
-    custodian_key = Ed25519PrivateKey.generate()
     publisher_public = _public_key(publisher_key)
-    custodian_public = _public_key(custodian_key)
 
     registry = json.loads(_registry("publisher", "publisher-1", publisher_public))
     registry["schema_version"] = schema_version
@@ -378,18 +376,23 @@ def test_every_schema_boundary_requires_exact_integer_one(schema_version):
     with pytest.raises((ValueError, RuntimeError)):
         module.CertificateScopeRegistry.from_json(json.dumps(scope_registry))
 
+
+@pytest.mark.parametrize("schema_version", [1, 2.0, True, "2", 3])
+def test_transition_proof_schema_requires_exact_integer_two(schema_version):
+    module = _security_module()
+    publisher_key = Ed25519PrivateKey.generate()
+    custodian_key = Ed25519PrivateKey.generate()
     publisher = module.TrustRegistry.from_json(
-        _registry("publisher", "publisher-1", publisher_public),
+        _registry("publisher", "publisher-1", _public_key(publisher_key)),
         expected_role="publisher",
     )
     custodian = module.TrustRegistry.from_json(
-        _registry("custodian", "custodian-1", custodian_public),
+        _registry("custodian", "custodian-1", _public_key(custodian_key)),
         expected_role="custodian",
     )
     verifier = _verifier(publisher, custodian)
     proof = _proof(_claims(), publisher_key, custodian_key)
     proof["schema_version"] = schema_version
-
     for verify in (
         verifier.verify,
         verifier.verify_publisher,
