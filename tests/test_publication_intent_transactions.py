@@ -128,6 +128,7 @@ def proof_for(client, intent_id, action, *, token=None, proof_id=None):
         token = int(item.get("fenced_token", item["fencing_token"])["N"])
     claims = {
         "action": action,
+        "authority": item["authority"]["S"],
         "store_id": "s1",
         "intent_id": intent_id,
         "expected_generation": int(item["expected_generation"]["N"]),
@@ -785,3 +786,68 @@ def test_publisher_policy_is_read_only_and_denies_transaction_members():
     assert "BrokerWorkloadPrincipalArn" in role
     assert "sts:ExternalId" in role
     assert "BrokerRuntimePolicyArn" in role
+
+
+
+def test_transition_proof_is_bound_to_persisted_authority():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(
+        authority="sandbox", store_id="s1", intent_id="authority-bound",
+        expected_generation=4, expected_anchor_json='{"generation":4}',
+        proposed_anchor={"generation":5},
+    )
+    proof = proof_for(client, "authority-bound", "fence")
+    proof["claims"]["authority"] = "other-authority"
+    with pytest.raises(IntentUnavailable, match="claims schema|scope"):
+        adapter.fence_intent(
+            store_id="s1", intent_id="authority-bound", proof=proof
+        )
+
+
+def test_open_recovery_does_not_reissue_transaction_after_token_window_expiry():
+    class ExpiringRequestTokenDynamo:
+        def __init__(self, inner):
+            self.inner = inner
+            self.now = 0
+            self.token_times = {}
+            self.transact_calls = 0
+
+        def __getattr__(self, name):
+            return getattr(self.inner, name)
+
+        def get_item(self, **kwargs):
+            return self.inner.get_item(**kwargs)
+
+        def transact_write_items(self, *, TransactItems, ClientRequestToken=None):
+            self.transact_calls += 1
+            previous = self.token_times.get(ClientRequestToken)
+            if previous is not None and self.now - previous < 600:
+                return {"ResponseMetadata": {"HTTPStatusCode": 200}}
+            self.token_times[ClientRequestToken] = self.now
+            return self.inner.transact_write_items(
+                TransactItems=TransactItems,
+                ClientRequestToken=ClientRequestToken,
+            )
+
+    inner = DeterministicDynamo()
+    client = ExpiringRequestTokenDynamo(inner)
+    adapter, _ = make_adapter(client)
+    inner.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    inner.fail_after_transaction = True
+
+    first = adapter.open_intent(
+        store_id="s1", intent_id="expired-token-window", expected_generation=4,
+        expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
+    )
+    assert first["status"] == "OPEN"
+    assert len(inner.transactions) == 1
+
+    client.now = 601
+    second = adapter.open_intent(
+        store_id="s1", intent_id="expired-token-window", expected_generation=4,
+        expected_anchor_json='{"generation":4}', proposed_anchor={"generation":5},
+    )
+    assert second == first
+    assert client.transact_calls == 1
+    assert len(inner.transactions) == 1
