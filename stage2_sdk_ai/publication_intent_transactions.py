@@ -149,9 +149,12 @@ class IntentTransactionAdapter:
 
     @staticmethod
     def _proof_claims(intent: dict[str, Any], *, action: str, token: int) -> dict[str, Any]:
+        authority = intent.get("authority", {}).get("S")
+        if not isinstance(authority, str) or not _ID.fullmatch(authority):
+            raise IntentUnavailable("durable intent authority is missing or invalid")
         return {
             "action": action,
-            "authority": intent["authority"]["S"],
+            "authority": authority,
             "store_id": intent["store_id"]["S"],
             "intent_id": intent["intent_id"]["S"],
             "expected_generation": int(intent["expected_generation"]["N"]),
