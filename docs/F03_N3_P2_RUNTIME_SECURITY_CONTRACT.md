@@ -23,7 +23,7 @@ The proof object has exactly these top-level fields:
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "claims": {
     "action": "commit",
     "authority": "sandbox",
@@ -50,7 +50,7 @@ The proof object has exactly these top-level fields:
 }
 ```
 
-The `claims` object has exactly the eleven fields shown above. The action must be one of `commit`, `fence`, or `abandon`. Claim types are strict: booleans are not integers; IDs follow the existing broker ID grammar; digests are lowercase SHA-256 hex; timestamps are integer Unix seconds; nonce is a non-empty valid ID.
+The proof envelope is schema version 2. The `claims` object has exactly the eleven fields shown above. Registry and certificate-scope documents remain schema version 1. The action must be one of `commit`, `fence`, or `abandon`. Claim types are strict: booleans are not integers; IDs follow the existing broker ID grammar; digests are lowercase SHA-256 hex; timestamps are integer Unix seconds; nonce is a non-empty valid ID.
 
 Both signers sign the same canonical claims bytes, but use different domain-separation prefixes:
 
