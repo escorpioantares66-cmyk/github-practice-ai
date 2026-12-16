@@ -474,3 +474,20 @@ def test_role_signature_rejects_the_other_roles_domain_separation(role, domain):
         verify = _verifier(publisher, custodian).verify_custodian
     with pytest.raises(module.TrustConfigurationError, match="signature verification failed"):
         verify(proof)
+
+
+def test_trust_registry_direct_constructor_copies_and_freezes_mapping():
+    module = _security_module()
+    loaded = module.TrustRegistry.from_json(
+        _registry(
+            "publisher", "publisher-1",
+            _public_key(Ed25519PrivateKey.generate()),
+        ),
+        expected_role="publisher",
+    )
+    supplied = dict(loaded.keys)
+    registry = module.TrustRegistry("publisher", supplied)
+    supplied.clear()
+    assert "publisher-1" in registry.keys
+    with pytest.raises(TypeError):
+        registry.keys["replacement"] = loaded.keys["publisher-1"]
