@@ -98,7 +98,7 @@ class IntentTransactionAdapter:
     def _verify_proof(self, proof: dict[str, Any], expected_claims: dict[str, Any]) -> str:
         claims = proof.get("claims") if isinstance(proof, dict) else None
         required = {
-            "action", "store_id", "intent_id", "expected_generation",
+            "action", "authority", "store_id", "intent_id", "expected_generation",
             "transition_version", "fencing_token", "anchor_sha256", "proposed_anchor_sha256",
             "issued_at", "nonce",
         }
@@ -151,6 +151,7 @@ class IntentTransactionAdapter:
     def _proof_claims(intent: dict[str, Any], *, action: str, token: int) -> dict[str, Any]:
         return {
             "action": action,
+            "authority": intent["authority"]["S"],
             "store_id": intent["store_id"]["S"],
             "intent_id": intent["intent_id"]["S"],
             "expected_generation": int(intent["expected_generation"]["N"]),
