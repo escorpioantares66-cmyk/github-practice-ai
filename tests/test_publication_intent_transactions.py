@@ -140,6 +140,7 @@ def proof_for(client, intent_id, action, *, token=None, proof_id=None):
         "nonce": f"nonce-{action}-{intent_id}",
     }
     return {
+        "schema_version": 2,
         "claims": claims,
         "signature_valid": True,
         "custodian_verified": True,
@@ -459,7 +460,7 @@ def test_anchor_store_advance_uses_reserved_token_and_atomic_transaction(monkeyp
             "proposed_anchor_sha256": reservation["proposed_anchor_sha256"],
             "issued_at": int(time.time()), "nonce": "commit-proof-1",
         }
-        return {"claims": claims, "signature_valid": True, "custodian_verified": True}
+        return {"schema_version": 2, "claims": claims, "signature_valid": True, "custodian_verified": True}
     advanced = store.advance(
         current, floor1, authority="sandbox", store_id="s1",
         candidate_checkpoint=envelope(floor1), intent_id="intent-1",
@@ -885,4 +886,33 @@ def test_transition_proof_fails_closed_when_durable_authority_is_missing():
         adapter.fence_intent(
             store_id="s1", intent_id="missing-authority", proof=proof
         )
+    assert len(client.transactions) == before
+
+
+@pytest.mark.parametrize("schema_version", [1, 999, True, 2.0])
+def test_transaction_adapter_rejects_non_v2_proof_before_verifier_calls(schema_version):
+    client = DeterministicDynamo()
+    verifier_calls = []
+    adapter = IntentTransactionAdapter(
+        client,
+        anchor_table="anchor",
+        intent_table="intents",
+        proof_verifier=lambda proof: verifier_calls.append("publisher") or True,
+        custodian_verifier=lambda proof: verifier_calls.append("custodian") or True,
+        clock=lambda: 100,
+    )
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(
+        authority="sandbox", store_id="s1", intent_id="schema-bound",
+        expected_generation=4, expected_anchor_json='{"generation":4}',
+        proposed_anchor={"generation":5},
+    )
+    proof = proof_for(client, "schema-bound", "fence")
+    proof["schema_version"] = schema_version
+    before = len(client.transactions)
+    with pytest.raises(IntentUnavailable, match="schema version"):
+        adapter.fence_intent(
+            store_id="s1", intent_id="schema-bound", proof=proof
+        )
+    assert verifier_calls == []
     assert len(client.transactions) == before
