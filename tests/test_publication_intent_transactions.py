@@ -851,3 +851,22 @@ def test_open_recovery_does_not_reissue_transaction_after_token_window_expiry():
     assert second == first
     assert client.transact_calls == 1
     assert len(inner.transactions) == 1
+
+
+def test_transition_proof_fails_closed_when_durable_authority_is_missing():
+    adapter, client = make_adapter()
+    client.items[("anchor", (("store_id", "s1"),))] = initial_anchor()
+    adapter.open_intent(
+        authority="sandbox", store_id="s1", intent_id="missing-authority",
+        expected_generation=4, expected_anchor_json='{"generation":4}',
+        proposed_anchor={"generation":5},
+    )
+    key = ("intents", (("intent_id", "missing-authority"), ("store_id", "s1")))
+    proof = proof_for(client, "missing-authority", "fence")
+    del client.items[key]["authority"]
+    before = len(client.transactions)
+    with pytest.raises(IntentUnavailable, match="durable intent authority"):
+        adapter.fence_intent(
+            store_id="s1", intent_id="missing-authority", proof=proof
+        )
+    assert len(client.transactions) == before
