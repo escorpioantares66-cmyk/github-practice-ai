@@ -452,7 +452,7 @@ def test_anchor_store_advance_uses_reserved_token_and_atomic_transaction(monkeyp
     )
     def issue(reservation):
         claims = {
-            "action": "commit", "store_id": "s1", "intent_id": "intent-1",
+            "action": "commit", "authority": "sandbox", "store_id": "s1", "intent_id": "intent-1",
             "expected_generation": 1, "transition_version": reservation["transition_version"],
             "fencing_token": reservation["fencing_token"],
             "anchor_sha256": reservation["anchor_sha256"],
