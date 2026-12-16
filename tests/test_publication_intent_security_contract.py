@@ -491,3 +491,45 @@ def test_trust_registry_direct_constructor_copies_and_freezes_mapping():
     assert "publisher-1" in registry.keys
     with pytest.raises(TypeError):
         registry.keys["replacement"] = loaded.keys["publisher-1"]
+
+
+@pytest.mark.parametrize("authority", [True, "", "invalid authority", None])
+def test_native_verifier_rejects_malformed_authority_claim(authority):
+    module = _security_module()
+    publisher_key = Ed25519PrivateKey.generate()
+    custodian_key = Ed25519PrivateKey.generate()
+    publisher = module.TrustRegistry.from_json(
+        _registry("publisher", "publisher-1", _public_key(publisher_key)),
+        expected_role="publisher",
+    )
+    custodian = module.TrustRegistry.from_json(
+        _registry("custodian", "custodian-1", _public_key(custodian_key)),
+        expected_role="custodian",
+    )
+    claims = {**_claims(), "authority": authority}
+    proof = _proof(claims, publisher_key, custodian_key)
+    verifier = _verifier(publisher, custodian)
+    with pytest.raises(module.TrustConfigurationError, match="invalid authority claim"):
+        verifier.verify_publisher(proof)
+
+
+def test_authority_claim_is_covered_by_both_role_signatures():
+    module = _security_module()
+    publisher_key = Ed25519PrivateKey.generate()
+    custodian_key = Ed25519PrivateKey.generate()
+    publisher = module.TrustRegistry.from_json(
+        _registry("publisher", "publisher-1", _public_key(publisher_key)),
+        expected_role="publisher",
+    )
+    custodian = module.TrustRegistry.from_json(
+        _registry("custodian", "custodian-1", _public_key(custodian_key)),
+        expected_role="custodian",
+    )
+    proof = _proof(_claims(), publisher_key, custodian_key)
+    proof["claims"]["authority"] = "other-authority"
+    verifier = _verifier(publisher, custodian)
+    for verify in (verifier.verify_publisher, verifier.verify_custodian):
+        with pytest.raises(
+            module.TrustConfigurationError, match="signature verification failed"
+        ):
+            verify(proof)
