@@ -73,7 +73,7 @@ The production topology remains one broker workload per `(authority, store_id)`.
 - Missing, extra, malformed or wrong-type authority claims fail closed.
 - The same authority binding is checked for commit, fence and abandon.
 
-**Relevant tests:** `test_transition_proof_is_bound_to_persisted_authority`, the exact-claim/schema tests in `test_publication_intent_security_contract.py`, and the production mTLS lifecycle test.
+**Relevant tests:** `test_transition_proof_is_bound_to_persisted_authority`, `test_native_verifier_rejects_malformed_authority_claim`, `test_authority_claim_is_covered_by_both_role_signatures`, the exact-claim/schema tests in `test_publication_intent_security_contract.py`, and the production mTLS lifecycle test.
 
 ### F3-TB-03 — Durable operation and fencing binding
 
